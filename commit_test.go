@@ -8,14 +8,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	digest "github.com/opencontainers/go-digest"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	rspec "github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.podman.io/buildah/define"
+	"go.podman.io/buildah/docker"
 	"go.podman.io/image/v5/manifest"
 	ociLayout "go.podman.io/image/v5/oci/layout"
 	imageStorage "go.podman.io/image/v5/storage"
@@ -658,4 +662,287 @@ func TestCommitChmod(t *testing.T) {
 		}
 		require.ErrorIs(t, err, io.EOF)
 	}
+}
+
+func TestSetHealthcheck(t *testing.T) {
+	formats := []struct {
+		name   string
+		format string
+	}{
+		{name: "Docker", format: define.Dockerv2ImageManifest},
+		{name: "OCI", format: define.OCIv1ImageManifest},
+	}
+
+	for _, tt := range formats {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &Builder{
+				Format: tt.format,
+			}
+			b.Docker.Config = &docker.Config{}
+
+			input := &docker.HealthConfig{
+				Test:          []string{"CMD-SHELL", "true"},
+				Interval:      30 * time.Second,
+				Timeout:       5 * time.Second,
+				StartPeriod:   10 * time.Second,
+				StartInterval: 2 * time.Second,
+				Retries:       3,
+			}
+
+			b.SetHealthcheck(input)
+
+			require.Equal(t, input, b.Healthcheck())
+
+			// Modifying the original input must not affect the Builder.
+			input.Test[1] = "false"
+
+			require.Equal(t, []string{"CMD-SHELL", "true"}, b.Healthcheck().Test)
+
+			// Modifying the returned healthcheck must not affect the Builder.
+			returned := b.Healthcheck()
+			returned.Test[1] = "modified"
+
+			require.Equal(t, []string{"CMD-SHELL", "true"}, b.Healthcheck().Test)
+
+			// Setting nil must clear the existing healthcheck.
+			b.SetHealthcheck(nil)
+
+			require.Nil(t, b.Healthcheck())
+		})
+	}
+}
+
+func TestContainerImageRefHealthcheck(t *testing.T) {
+	tests := []struct {
+		name                 string
+		dconfig              string
+		overrideConfig       *manifest.Schema2Config
+		overrideChanges      []string
+		confidentialWorkload ConfidentialWorkloadOptions
+		want                 *dockerspec.HealthcheckConfig
+	}{
+		{
+			name: "config healthcheck",
+			dconfig: `{
+                "config": {
+                    "Healthcheck": {
+                        "Test": ["CMD-SHELL", "true"],
+                        "Interval": 30000000000,
+                        "Timeout": 5000000000,
+                        "StartPeriod": 10000000000,
+                        "StartInterval": 2000000000,
+                        "Retries": 3
+                    }
+                }
+            }`,
+			want: &dockerspec.HealthcheckConfig{
+				Test:          []string{"CMD-SHELL", "true"},
+				Interval:      30 * time.Second,
+				Timeout:       5 * time.Second,
+				StartPeriod:   10 * time.Second,
+				StartInterval: 2 * time.Second,
+				Retries:       3,
+			},
+		},
+		{
+			name: "config takes precedence",
+			dconfig: `{
+                "config": {
+                    "Healthcheck": {"Test": ["CMD", "true"]}
+                },
+                "container_config": {
+                    "Healthcheck": {"Test": ["CMD", "false"]}
+                }
+            }`,
+			want: &dockerspec.HealthcheckConfig{
+				Test: []string{"CMD", "true"},
+			},
+		},
+		{
+			name: "config exists without healthcheck",
+			dconfig: `{
+                "config": {},
+                "container_config": {
+                    "Healthcheck": {"Test": ["CMD", "legacy"]}
+                }
+            }`,
+			want: nil,
+		},
+		{
+			name: "config override",
+			dconfig: `{
+                "config": {
+                    "Healthcheck": {"Test": ["CMD", "original"]}
+                }
+            }`,
+			overrideConfig: &manifest.Schema2Config{
+				Healthcheck: &manifest.Schema2HealthConfig{
+					Test:          []string{"CMD", "overridden"},
+					Interval:      15 * time.Second,
+					StartInterval: 3 * time.Second,
+				},
+			},
+			want: &dockerspec.HealthcheckConfig{
+				Test:          []string{"CMD", "overridden"},
+				Interval:      15 * time.Second,
+				StartInterval: 3 * time.Second,
+			},
+		},
+		{
+			name: "changes override",
+			dconfig: `{
+				"config": {
+					"Healthcheck": {"Test": ["CMD", "original"]}
+				}
+			}`,
+			overrideChanges: []string{
+				"HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --start-interval=2s --retries=3 CMD true",
+			},
+			want: &dockerspec.HealthcheckConfig{
+				Test:          []string{"CMD-SHELL", "true"},
+				Interval:      15 * time.Second,
+				Timeout:       5 * time.Second,
+				StartPeriod:   10 * time.Second,
+				StartInterval: 2 * time.Second,
+				Retries:       3,
+			},
+		},
+		{
+			name: "confidential workload",
+			dconfig: `{
+                "config": {
+                    "Healthcheck": {"Test": ["CMD", "true"]}
+                }
+            }`,
+			confidentialWorkload: ConfidentialWorkloadOptions{
+				Convert: true,
+			},
+			want: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ref := &containerImageRef{
+				dconfig:              []byte(tt.dconfig),
+				overrideConfig:       tt.overrideConfig,
+				overrideChanges:      tt.overrideChanges,
+				confidentialWorkload: tt.confidentialWorkload,
+			}
+
+			got, err := ref.healthcheck()
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestOCIManifestBuilderWithoutHealthcheck(t *testing.T) {
+	oimage := v1.Image{
+		Platform: v1.Platform{
+			Architecture: "amd64",
+			OS:           "linux",
+		},
+		Config: v1.ImageConfig{
+			User: "1000",
+			Cmd:  []string{"my-command"},
+		},
+		RootFS: v1.RootFS{
+			Type: "layers",
+		},
+	}
+
+	oconfig, err := json.Marshal(&oimage)
+	require.NoError(t, err)
+
+	ref := &containerImageRef{
+		dconfig: []byte(`{"config":{}}`),
+		oconfig: oconfig,
+	}
+
+	builder, err := ref.newOCIManifestBuilder()
+	require.NoError(t, err)
+
+	ociBuilder, ok := builder.(*ociManifestBuilder)
+	require.True(t, ok)
+
+	require.Nil(t, ociBuilder.healthcheck)
+
+	_, configBlob, err := ociBuilder.manifestAndConfig()
+	require.NoError(t, err)
+
+	// Without a healthcheck, serialization must preserve the ordinary OCI image
+	// configuration without adding the extension.
+	expected, err := json.Marshal(&ociBuilder.oimage)
+	require.NoError(t, err)
+
+	require.JSONEq(t, string(expected), string(configBlob))
+
+	var got dockerspec.DockerOCIImage
+	require.NoError(t, json.Unmarshal(configBlob, &got))
+	require.Nil(t, got.Config.Healthcheck)
+}
+
+func TestOCIManifestBuilderWithHealthcheck(t *testing.T) {
+	healthcheck := &dockerspec.HealthcheckConfig{
+		Test:          []string{"CMD-SHELL", "true"},
+		Interval:      30 * time.Second,
+		Timeout:       5 * time.Second,
+		StartPeriod:   10 * time.Second,
+		StartInterval: 2 * time.Second,
+		Retries:       3,
+	}
+
+	oimage := v1.Image{
+		Platform: v1.Platform{
+			Architecture: "amd64",
+			OS:           "linux",
+		},
+		Config: v1.ImageConfig{
+			User: "1000",
+			Cmd:  []string{"my-command"},
+		},
+		RootFS: v1.RootFS{
+			Type: "layers",
+		},
+	}
+
+	oconfig, err := json.Marshal(&oimage)
+	require.NoError(t, err)
+
+	dconfig, err := json.Marshal(&docker.V2Image{
+		V1Image: docker.V1Image{
+			Config: &docker.Config{
+				Healthcheck: &docker.HealthConfig{
+					Test:          slices.Clone(healthcheck.Test),
+					Interval:      healthcheck.Interval,
+					Timeout:       healthcheck.Timeout,
+					StartPeriod:   healthcheck.StartPeriod,
+					StartInterval: healthcheck.StartInterval,
+					Retries:       healthcheck.Retries,
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	ref := &containerImageRef{
+		dconfig: dconfig,
+		oconfig: oconfig,
+	}
+
+	builder, err := ref.newOCIManifestBuilder()
+	require.NoError(t, err)
+
+	ociBuilder, ok := builder.(*ociManifestBuilder)
+	require.True(t, ok)
+	require.Equal(t, healthcheck, ociBuilder.healthcheck)
+
+	_, configBlob, err := ociBuilder.manifestAndConfig()
+	require.NoError(t, err)
+
+	var got dockerspec.DockerOCIImage
+	require.NoError(t, json.Unmarshal(configBlob, &got))
+	require.Equal(t, healthcheck, got.Config.Healthcheck)
 }
