@@ -251,7 +251,8 @@ function check_matrix() {
    --healthcheck-interval 6s \
    --healthcheck-timeout 7s \
    --healthcheck-retries 8 \
-   --onbuild "RUN touch /foo" \
+   --onbuild "RUN touch /foo,/bar" \
+   --onbuild 'CMD ["echo", "hello"]' \
    --os-version "1.0" \
    --os-feature dynamic --os-feature - --os-feature removed --os-feature removed- --os-feature win32k \
   $cid
@@ -315,7 +316,7 @@ function check_matrix() {
   run_buildah inspect               -f      '{{.Docker.Config.Healthcheck.Retries}}'     scratch-image-docker
   expect_output "8"
   run_buildah inspect               -f      '{{.Docker.Config.OnBuild}}'                 scratch-image-docker
-  expect_output "[RUN touch /foo]"
+  expect_output '[RUN touch /foo,/bar CMD ["echo", "hello"]]'
   rm -rf /VOLUME
 }
 
