@@ -25,6 +25,13 @@ import (
 
 type URLOptions = httpclient.URLOptions
 
+// IsRemoteContext reports whether context uses a remote transport supported by Buildah.
+func IsRemoteContext(context string) bool {
+	return urlsource.IsHTTPOrHTTPS(context) ||
+		strings.HasPrefix(context, "git://") ||
+		strings.HasPrefix(context, "github.com/")
+}
+
 // ForURL checks if the passed-in string looks like a URL or "-".  If it is,
 // ForURL creates a temporary directory, arranges for its contents to be the
 // contents of that URL, and returns the temporary directory's path (for
@@ -43,10 +50,7 @@ func ForURL(ctx context.Context, dir, prefix, url string, options *URLOptions) (
 		options = &URLOptions{}
 	}
 
-	if !urlsource.IsHTTPOrHTTPS(url) &&
-		!strings.HasPrefix(url, "git://") &&
-		!strings.HasPrefix(url, "github.com/") &&
-		url != "-" {
+	if !IsRemoteContext(url) && url != "-" {
 		return "", "", nil
 	}
 	tempDir, err = os.MkdirTemp(dir, prefix)
