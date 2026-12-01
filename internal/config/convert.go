@@ -18,11 +18,12 @@ func Schema2ConfigFromGoDockerclientConfig(config *dockerclient.Config) *manifes
 	var overrideHealthCheck *manifest.Schema2HealthConfig
 	if config.Healthcheck != nil {
 		overrideHealthCheck = &manifest.Schema2HealthConfig{
-			Test:        config.Healthcheck.Test,
-			StartPeriod: config.Healthcheck.StartPeriod,
-			Interval:    config.Healthcheck.Interval,
-			Timeout:     config.Healthcheck.Timeout,
-			Retries:     config.Healthcheck.Retries,
+			Test:          config.Healthcheck.Test,
+			StartPeriod:   config.Healthcheck.StartPeriod,
+			StartInterval: config.Healthcheck.StartInterval,
+			Interval:      config.Healthcheck.Interval,
+			Timeout:       config.Healthcheck.Timeout,
+			Retries:       config.Healthcheck.Retries,
 		}
 	}
 	labels := make(map[string]string)
@@ -73,11 +74,12 @@ func GoDockerclientConfigFromSchema2Config(s2config *manifest.Schema2Config) *do
 	var healthCheck *dockerclient.HealthConfig
 	if s2config.Healthcheck != nil {
 		healthCheck = &dockerclient.HealthConfig{
-			Test:        s2config.Healthcheck.Test,
-			StartPeriod: s2config.Healthcheck.StartPeriod,
-			Interval:    s2config.Healthcheck.Interval,
-			Timeout:     s2config.Healthcheck.Timeout,
-			Retries:     s2config.Healthcheck.Retries,
+			Test:          s2config.Healthcheck.Test,
+			StartPeriod:   s2config.Healthcheck.StartPeriod,
+			StartInterval: s2config.Healthcheck.StartInterval,
+			Interval:      s2config.Healthcheck.Interval,
+			Timeout:       s2config.Healthcheck.Timeout,
+			Retries:       s2config.Healthcheck.Retries,
 		}
 	}
 	labels := make(map[string]string)
