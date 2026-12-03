@@ -271,7 +271,7 @@ func UnmountMountpoints(mountpoint string, mountpointsToRemove []string) error {
 			}
 			return fmt.Errorf("checking if %q is mounted: %w", mount.Mountpoint, err)
 		}
-		if uint64(mount.Major) != uint64(st.Dev) || uint64(mount.Minor) != uint64(st.Dev) { //nolint:unconvert // (required for some OS/arch combinations)
+		if mount.Major != int(unix.Major(uint64(st.Dev))) || mount.Minor != int(unix.Minor(uint64(st.Dev))) { //nolint:unconvert // (required for some OS/arch combinations)
 			logrus.Debugf("%q is apparently not really mounted, skipping", mount.Mountpoint)
 			continue
 		}
