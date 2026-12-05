@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	digest "github.com/opencontainers/go-digest"
 	specs "github.com/opencontainers/image-spec/specs-go"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
@@ -147,6 +148,40 @@ type containerImageRef struct {
 	setAnnotations        []string
 	createdAnnotation     types.OptionalBool
 	os                    string
+}
+
+// healthcheck returns the healthcheck configuration that should be used when
+// building an OCI image, taking into account configuration overrides and
+// confidential workload conversion.
+func (i *containerImageRef) healthcheck() (*dockerspec.HealthcheckConfig, error) {
+	dimage := docker.V2Image{}
+	if err := json.Unmarshal(i.dconfig, &dimage); err != nil {
+		return nil, fmt.Errorf("decoding Docker image configuration: %w", err)
+	}
+
+	if dimage.Config == nil {
+		return nil, fmt.Errorf("docker image configuration has no Config")
+	}
+
+	// Apply the same overrides used when producing Docker images.
+	if err := config.OverrideDocker(dimage.Config, i.overrideChanges, i.overrideConfig); err != nil {
+		return nil, fmt.Errorf("applying Docker configuration overrides: %w", err)
+	}
+
+	// Confidential workload conversion intentionally removes healthchecks.
+	if i.confidentialWorkload.Convert || dimage.Config.Healthcheck == nil {
+		return nil, nil
+	}
+
+	healthcheck := dimage.Config.Healthcheck
+	return &dockerspec.HealthcheckConfig{
+		Test:          slices.Clone(healthcheck.Test),
+		Interval:      healthcheck.Interval,
+		Timeout:       healthcheck.Timeout,
+		StartPeriod:   healthcheck.StartPeriod,
+		StartInterval: healthcheck.StartInterval,
+		Retries:       healthcheck.Retries,
+	}, nil
 }
 
 type blobLayerInfo struct {
@@ -601,6 +636,7 @@ type ociManifestBuilder struct {
 	layerMediaType string
 	oimage         v1.Image
 	omanifest      v1.Manifest
+	healthcheck    *dockerspec.HealthcheckConfig
 }
 
 // Build fresh copies of the container configuration structures so that we can edit them
@@ -631,6 +667,11 @@ func (i *containerImageRef) newOCIManifestBuilder() (manifestBuilder, error) {
 	// matching fields in both formats.
 	if err := config.OverrideOCI(&oimage.Config, i.overrideChanges, i.overrideConfig); err != nil {
 		return nil, fmt.Errorf("applying changes: %w", err)
+	}
+
+	healthcheck, err := i.healthcheck()
+	if err != nil {
+		return nil, fmt.Errorf("getting OCI image healthcheck: %w", err)
 	}
 
 	// If we're producing a confidential workload, override the command and
@@ -667,6 +708,7 @@ func (i *containerImageRef) newOCIManifestBuilder() (manifestBuilder, error) {
 		// The default layer media type assumes no compression.
 		layerMediaType: v1.MediaTypeImageLayer,
 		oimage:         oimage,
+		healthcheck:    healthcheck,
 		omanifest: v1.Manifest{
 			Versioned: specs.Versioned{
 				SchemaVersion: 2,
@@ -812,9 +854,19 @@ func (mb *ociManifestBuilder) buildHistory(extraImageContentDiff string, extraIm
 
 func (mb *ociManifestBuilder) manifestAndConfig() ([]byte, []byte, error) {
 	// Encode the image configuration blob.
-	oconfig, err := json.Marshal(&mb.oimage)
+	ociImage := dockerspec.DockerOCIImage{
+		Image: mb.oimage,
+		Config: dockerspec.DockerOCIImageConfig{
+			ImageConfig: mb.oimage.Config,
+			DockerOCIImageConfigExt: dockerspec.DockerOCIImageConfigExt{
+				Healthcheck: mb.healthcheck,
+			},
+		},
+	}
+
+	oconfig, err := json.Marshal(&ociImage)
 	if err != nil {
-		return nil, nil, fmt.Errorf("encoding %#v as json: %w", mb.oimage, err)
+		return nil, nil, fmt.Errorf("encoding %#v as json: %w", ociImage, err)
 	}
 	logrus.Debugf("OCIv1 config = %s", oconfig)
 

@@ -180,11 +180,12 @@ func OverrideDocker(dconfig *docker.Config, overrideChanges []string, overrideCo
 		dconfig.Entrypoint, dconfig.Cmd = firstSlicePairElseSecondSlicePair(overrideConfig.Entrypoint, overrideConfig.Cmd, dconfig.Entrypoint, dconfig.Cmd)
 		if overrideConfig.Healthcheck != nil {
 			dconfig.Healthcheck = &docker.HealthConfig{
-				Test:        slices.Clone(overrideConfig.Healthcheck.Test),
-				Interval:    overrideConfig.Healthcheck.Interval,
-				Timeout:     overrideConfig.Healthcheck.Timeout,
-				StartPeriod: overrideConfig.Healthcheck.StartPeriod,
-				Retries:     overrideConfig.Healthcheck.Retries,
+				Test:          slices.Clone(overrideConfig.Healthcheck.Test),
+				Interval:      overrideConfig.Healthcheck.Interval,
+				Timeout:       overrideConfig.Healthcheck.Timeout,
+				StartPeriod:   overrideConfig.Healthcheck.StartPeriod,
+				StartInterval: overrideConfig.Healthcheck.StartInterval,
+				Retries:       overrideConfig.Healthcheck.Retries,
 			}
 		}
 		dconfig.ArgsEscaped = overrideConfig.ArgsEscaped
