@@ -40,7 +40,7 @@ require (
 	go.podman.io/common v0.70.1-0.20261120141629-b1c39122beba
 	go.podman.io/image/v5 v5.42.2-0.20261120141629-b1c39122beba
 	go.podman.io/storage v1.65.2-0.20261120141629-b1c39122beba
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
