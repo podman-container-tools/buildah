@@ -354,18 +354,6 @@ func includeDirectoryAnyway(path string, pm *fileutils.PatternMatcher) bool {
 	return false
 }
 
-// globbedToGlobbable takes a pathname which might include the '[', *, or ?
-// characters, and converts it into a glob pattern that matches itself by
-// marking the '[' characters as _not_ the beginning of match ranges and
-// escaping the * and ? characters.
-func globbedToGlobbable(glob string) string {
-	result := glob
-	result = strings.ReplaceAll(result, "[", "[[]")
-	result = strings.ReplaceAll(result, "?", "\\?")
-	result = strings.ReplaceAll(result, "*", "\\*")
-	return result
-}
-
 // getParentsPrefixToRemoveAndParentsToSkip gets from the pattern the prefix before the "pivot point",
 // the location in the source path marked by the path component named "."
 // (i.e. where "/./" occurs in the path). And list of parents to skip.
@@ -927,7 +915,7 @@ func (b *Builder) AddContext(ctx context.Context, destination string, extract bo
 					AllowEmptyWildcard: options.AllowEmptyWildcard == types.OptionalBoolTrue,
 					NoDerefSymlinks:    options.FollowSymlink == types.OptionalBoolFalse,
 				}
-				getErr = copier.GetContext(ctx, contextDir, contextDir, getOptions, []string{globbedToGlobbable(globbed)}, writer)
+				getErr = copier.GetContext(ctx, contextDir, contextDir, getOptions, []string{copier.GlobPatternForPath(rel)}, writer)
 				closeErr = writer.Close()
 				if renameTarget != "" && renamedItems > 1 {
 					renameErr = fmt.Errorf("internal error: renamed %d items when we expected to only rename 1", renamedItems)
