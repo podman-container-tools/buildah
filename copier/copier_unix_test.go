@@ -49,6 +49,16 @@ func TestStatChroot(t *testing.T) {
 	canChroot = couldChroot
 }
 
+func TestStatAndGetWithGlobCharactersInRootChroot(t *testing.T) {
+	if uid != 0 {
+		t.Skip("chroot() requires root privileges, skipping")
+	}
+	couldChroot := canChroot
+	canChroot = true
+	defer func() { canChroot = couldChroot }()
+	testStatAndGetWithGlobCharactersInRoot(t)
+}
+
 func TestGetSingleChrootNoCancel(t *testing.T) {
 	if uid != 0 {
 		t.Skip("chroot() requires root privileges, skipping")
