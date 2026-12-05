@@ -80,7 +80,7 @@ func extendedGlob(pattern string) (matches []string, err error) {
 		}
 		return subdirectories
 	}
-	expandPatterns := func(pattern string) []string {
+	expandPatterns := func(pattern string) ([]string, error) {
 		components := []string{}
 		dir := pattern
 		file := ""
@@ -95,10 +95,16 @@ func extendedGlob(pattern string) (matches []string, err error) {
 		for i := range components {
 			var nextPatterns []string
 			if components[i] == "**" {
-				for _, parent := range patterns {
-					nextSubdirs := subdirs(parent)
-					for _, nextSubdir := range nextSubdirs {
-						nextPatterns = append(nextPatterns, filepath.Join(parent, nextSubdir))
+				for _, parentPattern := range patterns {
+					parents, err := filepath.Glob(parentPattern)
+					if err != nil {
+						return nil, err
+					}
+					for _, parent := range parents {
+						nextSubdirs := subdirs(parent)
+						for _, nextSubdir := range nextSubdirs {
+							nextPatterns = append(nextPatterns, GlobPatternForPath(filepath.Join(parent, nextSubdir)))
+						}
 					}
 				}
 			} else {
@@ -117,9 +123,12 @@ func extendedGlob(pattern string) (matches []string, err error) {
 				seen[nextPattern] = struct{}{}
 			}
 		}
-		return patterns
+		return patterns, nil
 	}
-	patterns := expandPatterns(pattern)
+	patterns, err := expandPatterns(pattern)
+	if err != nil {
+		return nil, err
+	}
 	for _, pattern := range patterns {
 		theseMatches, err := filepath.Glob(pattern)
 		if err != nil {
@@ -916,6 +925,18 @@ func isVolumeRoot(candidate string) (bool, error) {
 	return abs == filepath.VolumeName(abs)+string(os.PathSeparator), nil
 }
 
+// GlobPatternForPath returns a glob pattern that matches path literally.
+func GlobPatternForPath(path string) string {
+	result := path
+	if os.PathSeparator != '\\' {
+		result = strings.ReplaceAll(result, "\\", "\\\\")
+	}
+	result = strings.ReplaceAll(result, "[", "[[]")
+	result = strings.ReplaceAll(result, "?", "\\?")
+	result = strings.ReplaceAll(result, "*", "\\*")
+	return result
+}
+
 func looksLikeAbs(candidate string) bool {
 	return candidate[0] == os.PathSeparator && (len(candidate) == 1 || candidate[1] != os.PathSeparator)
 }
@@ -971,9 +992,9 @@ func copierWithoutSubprocess(ctx context.Context, bulkReader io.Reader, bulkWrit
 				fmt.Fprintf(os.Stderr, "error rewriting %q to be relative to %q: %v", glob, req.preservedRoot, err)
 				os.Exit(1)
 			}
-			absoluteGlobs = append(absoluteGlobs, filepath.Join(req.Root, string(os.PathSeparator)+relativeGlob))
+			absoluteGlobs = append(absoluteGlobs, filepath.Join(GlobPatternForPath(req.Root), relativeGlob))
 		} else {
-			absoluteGlobs = append(absoluteGlobs, filepath.Join(req.Directory, cleanerReldirectory(glob)))
+			absoluteGlobs = append(absoluteGlobs, filepath.Join(GlobPatternForPath(req.Directory), cleanerReldirectory(glob)))
 		}
 	}
 	req.Globs = absoluteGlobs
