@@ -36,7 +36,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
 	github.com/tonistiigi/dchapes-mode v0.0.0-20250318174251-73d941a28323
-	go.etcd.io/bbolt v1.5.0
+	go.etcd.io/bbolt v1.5.1
 	go.podman.io/common v0.70.1-0.20261120141629-b1c39122beba
 	go.podman.io/image/v5 v5.42.2-0.20261120141629-b1c39122beba
 	go.podman.io/storage v1.65.2-0.20261120141629-b1c39122beba
