@@ -65,12 +65,6 @@ func SetupIntermediateMountNamespace(spec *specs.Spec, bundlePath string) (unmou
 	unmountAll = func() (err error) {
 		for _, mountpoint := range unmount {
 			// Unmount it and anything under it.
-			if err2 := UnmountMountpoints(mountpoint, nil); err2 != nil {
-				logrus.Warnf("pkg/bind: error unmounting %q: %v", mountpoint, err2)
-				if err == nil {
-					err = err2
-				}
-			}
 			if err2 := unix.Unmount(mountpoint, unix.MNT_DETACH); err2 != nil {
 				if errno, ok := err2.(syscall.Errno); !ok || errno != syscall.EINVAL {
 					logrus.Warnf("pkg/bind: error detaching %q: %v", mountpoint, err2)
@@ -199,102 +193,4 @@ func leaveBindMountAlone(mount specs.Mount) bool {
 		return true
 	}
 	return false
-}
-
-// UnmountMountpoints unmounts the given mountpoints and anything that's hanging
-// off of them, rather aggressively.  If a mountpoint also appears in the
-// mountpointsToRemove slice, the mountpoints are removed after they are
-// unmounted.
-func UnmountMountpoints(mountpoint string, mountpointsToRemove []string) error {
-	mounts, err := mount.GetMounts()
-	if err != nil {
-		return fmt.Errorf("retrieving list of mounts: %w", err)
-	}
-	// getChildren returns the list of mount IDs that hang off of the
-	// specified ID.
-	getChildren := func(id int) []int {
-		var list []int
-		for _, info := range mounts {
-			if info.Parent == id {
-				list = append(list, info.ID)
-			}
-		}
-		return list
-	}
-	// getTree returns the list of mount IDs that hang off of the specified
-	// ID, and off of those mount IDs, etc.
-	getTree := func(id int) []int {
-		mounts := []int{id}
-		i := 0
-		for i < len(mounts) {
-			children := getChildren(mounts[i])
-			mounts = append(mounts, children...)
-			i++
-		}
-		return mounts
-	}
-	// getMountByID looks up the mount info with the specified ID
-	getMountByID := func(id int) *mount.Info {
-		for i := range mounts {
-			if mounts[i].ID == id {
-				return mounts[i]
-			}
-		}
-		return nil
-	}
-	// getMountByPoint looks up the mount info with the specified mountpoint
-	getMountByPoint := func(mountpoint string) *mount.Info {
-		for i := range mounts {
-			if mounts[i].Mountpoint == mountpoint {
-				return mounts[i]
-			}
-		}
-		return nil
-	}
-	// find the top of the tree we're unmounting
-	top := getMountByPoint(mountpoint)
-	if top == nil {
-		return nil
-	}
-	// add all of the mounts that are hanging off of it
-	tree := getTree(top.ID)
-	// unmount each mountpoint, working from the end of the list (leaf nodes) to the top
-	for i := range tree {
-		var st unix.Stat_t
-		id := tree[len(tree)-i-1]
-		mount := getMountByID(id)
-		// check if this mountpoint is mounted
-		if err := unix.Lstat(mount.Mountpoint, &st); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				logrus.Debugf("mountpoint %q is not present(?), skipping", mount.Mountpoint)
-				continue
-			}
-			return fmt.Errorf("checking if %q is mounted: %w", mount.Mountpoint, err)
-		}
-		if uint64(mount.Major) != uint64(st.Dev) || uint64(mount.Minor) != uint64(st.Dev) { //nolint:unconvert // (required for some OS/arch combinations)
-			logrus.Debugf("%q is apparently not really mounted, skipping", mount.Mountpoint)
-			continue
-		}
-		// do the unmount
-		if err := unix.Unmount(mount.Mountpoint, 0); err != nil {
-			// if it was busy, detach it
-			if errno, ok := err.(syscall.Errno); ok && errno == syscall.EBUSY {
-				err = unix.Unmount(mount.Mountpoint, unix.MNT_DETACH)
-			}
-			if err != nil {
-				// if it was invalid (not mounted), hide the error, else return it
-				if errno, ok := err.(syscall.Errno); !ok || errno != syscall.EINVAL {
-					logrus.Warnf("error unmounting %q: %v", mount.Mountpoint, err)
-					continue
-				}
-			}
-		}
-		// if we're also supposed to remove this thing, do that, too
-		if slices.Contains(mountpointsToRemove, mount.Mountpoint) {
-			if err := os.Remove(mount.Mountpoint); err != nil {
-				return fmt.Errorf("removing %q: %w", mount.Mountpoint, err)
-			}
-		}
-	}
-	return nil
 }
