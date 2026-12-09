@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +12,8 @@ import (
 
 	digest "github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
+	"go.podman.io/buildah/copier"
+	"go.podman.io/storage/pkg/idtools"
 	"go.podman.io/storage/pkg/ioutils"
 )
 
@@ -388,4 +391,76 @@ func TestTarFiltererDefer(t *testing.T) {
 		require.Error(t, err, "expected an error deferring a non-zero-size entry")
 		require.Contains(t, err.Error(), "non-zero size", "unexpected error message")
 	})
+}
+
+func TestFilteredLayerWriteCloserPullUps(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		mode     os.FileMode // as recorded by copier.Ensure (os.Lstat)
+		expected int64       // tar header mode
+	}{
+		{
+			name:     "plain",
+			mode:     os.ModeDir | 0o753,
+			expected: 0o753,
+		},
+		{
+			name:     "sticky",
+			mode:     os.ModeDir | os.ModeSticky | 0o777,
+			expected: 0o1777,
+		},
+		{
+			name:     "setgid",
+			mode:     os.ModeDir | os.ModeSetgid | 0o775,
+			expected: 0o2775,
+		},
+		{
+			name:     "setuid",
+			mode:     os.ModeDir | os.ModeSetuid | 0o755,
+			expected: 0o4755,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var in bytes.Buffer
+			tw := tar.NewWriter(&in)
+			err := tw.WriteHeader(&tar.Header{Name: "tmp/", Typeflag: tar.TypeDir, Mode: 0o755})
+			require.Nil(t, err, "unexpected error from TarWriter.WriteHeader")
+			err = tw.WriteHeader(&tar.Header{Name: "tmp/a/", Typeflag: tar.TypeDir, Mode: 0o755})
+			require.Nil(t, err, "unexpected error from TarWriter.WriteHeader")
+			content := "example"
+			err = tw.WriteHeader(&tar.Header{Name: "tmp/a/example.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(content))})
+			require.Nil(t, err, "unexpected error from TarWriter.WriteHeader")
+			_, err = io.WriteString(tw, content)
+			require.Nil(t, err, "unexpected error copying to tar writer")
+			err = tw.Close()
+			require.Nil(t, err, "unexpected error closing tar writer")
+
+			mode := test.mode
+			pullUps := []copier.EnsureParentPath{{
+				Path:  "tmp",
+				Mode:  &mode,
+				Owner: &idtools.IDPair{UID: 0, GID: 0},
+			}}
+			var out bytes.Buffer
+			wc, err := makeFilteredLayerWriteCloser(ioutils.NopWriteCloser(&out), nil, nil, nil, pullUps, false)
+			require.Nil(t, err, "unexpected error from makeFilteredLayerWriteCloser")
+			_, err = io.Copy(wc, &in)
+			require.Nil(t, err, "unexpected error copying archive through filter")
+			err = wc.Close()
+			require.Nil(t, err, "unexpected error closing filter")
+
+			modes := make(map[string]int64)
+			tr := tar.NewReader(&out)
+			hdr, err := tr.Next()
+			for err == nil {
+				modes[hdr.Name] = hdr.Mode
+				hdr, err = tr.Next()
+			}
+			require.Equal(t, io.EOF, err, "unexpected error ended our tarstream read")
+			require.Contains(t, modes, "tmp/", "pulled-up parent directory missing from layer")
+			require.Equalf(t, test.expected, modes["tmp/"], "mode of pulled-up directory: got %#o, want %#o", modes["tmp/"], test.expected)
+		})
+	}
 }

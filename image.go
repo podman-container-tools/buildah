@@ -62,6 +62,11 @@ const (
 	// contents until after they've been written to
 	containerExcludesSubstring = ".tmp"
 
+	// See http://pubs.opengroup.org/onlinepubs/9699919799/utilities/pax.html#tag_20_92_13_06, from archive/tar
+	cISUID = 0o4000 // Set uid, from archive/tar
+	cISGID = 0o2000 // Set gid, from archive/tar
+	cISVTX = 0o1000 // Save text (sticky bit), from archive/tar
+
 	// Windows-specific PAX record keys
 	keyFileAttr     = "MSWINDOWS.fileattr"
 	keySDRaw        = "MSWINDOWS.rawsd"
@@ -1442,6 +1447,23 @@ func (i *containerImageRef) makeExtraImageContentDiff(includeFooter bool, timest
 	return diff.Name(), digester.Digest(), counter.Count, nil
 }
 
+// tarHeaderMode converts an os.FileMode into the permission bits of a tar
+// header's Mode field, keeping the setuid, setgid and sticky bits, which
+// os.FileMode doesn't store in the same places that tar does.
+func tarHeaderMode(mode os.FileMode) int64 {
+	m := int64(mode & os.ModePerm)
+	if mode&os.ModeSetuid != 0 {
+		m |= cISUID
+	}
+	if mode&os.ModeSetgid != 0 {
+		m |= cISGID
+	}
+	if mode&os.ModeSticky != 0 {
+		m |= cISVTX
+	}
+	return m
+}
+
 // makeFilteredLayerWriteCloser returns either the passed-in WriteCloser, or if
 // layerModeTime or layerLatestModTime are set, a WriteCloser which modifies
 // the tarball that's written to it so that timestamps in headers are set to
@@ -1496,7 +1518,7 @@ func makeFilteredLayerWriteCloser(wc io.WriteCloser, layerModTime, layerLatestMo
 					hdr.Gid = pullUpSpec.Owner.GID
 				}
 				if pullUpSpec.Mode != nil {
-					hdr.Mode = int64(*pullUpSpec.Mode & os.ModePerm)
+					hdr.Mode = tarHeaderMode(*pullUpSpec.Mode)
 				}
 				// Fall through so timestamp/Windows transforms apply
 				// before the deferred header is copied for later emit.

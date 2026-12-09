@@ -9851,6 +9851,38 @@ _EOF
   SOURCE_DATE_EPOCH=3456 run_buildah build --no-cache --layers --rewrite-timestamp -t test-mount-ownership ${contextdir}
 }
 
+# https://github.com/podman-container-tools/buildah/issues/6503
+@test "bud --layers should preserve the mode of /tmp with RUN --mount under /tmp" {
+  _prefetch ubuntu
+  local contextdir=${TEST_SCRATCH_DIR}/context
+  mkdir -p ${contextdir}
+
+  cat > ${contextdir}/Containerfile << '_EOF'
+FROM ubuntu
+RUN mkdir -p /tmp/a/
+RUN --mount=type=bind,source=.,target=/tmp/b/ touch /tmp/a/example.txt
+RUN test "$(stat -c '%a' /tmp)" = "1777"
+_EOF
+
+  run_buildah build --no-cache --layers -t test-mount-tmp-mode ${contextdir}
+}
+
+# https://github.com/podman-container-tools/buildah/issues/6503#issuecomment-3530136887
+@test "bud --layers should preserve the mode of /tmp with RUN --mount under /tmp when /tmp is modified" {
+  _prefetch ubuntu
+  local contextdir=${TEST_SCRATCH_DIR}/context
+  mkdir -p ${contextdir}
+
+  cat > ${contextdir}/Containerfile << '_EOF'
+FROM ubuntu
+RUN mkdir -p /tmp/a/
+RUN --mount=type=bind,source=.,target=/tmp/b/ touch /tmp/example.txt
+RUN test "$(stat -c '%a' /tmp)" = "1777"
+_EOF
+
+  run_buildah build --no-cache --layers -t test-mount-tmp-mode-modified ${contextdir}
+}
+
 @test "bud COPY one file to ..../. creates the destination directory" {
   _prefetch busybox
   local contextdir=${TEST_SCRATCH_DIR}/context
