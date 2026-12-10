@@ -2431,6 +2431,8 @@ func (s *stageExecutor) tagExistingImage(ctx context.Context, cacheID, output st
 		options := cp.Options{
 			RemoveSignatures:     true, // more like "ignore signatures", since they don't get removed when src and dest are the same image
 			DestinationTimestamp: destinationTimestamp,
+			SourceCtx:            s.systemContext,
+			DestinationCtx:       s.systemContext,
 		}
 		// Make sure we have the manifest and its type before continuing.
 		manifestBytes, err = cp.Image(ctx, policyContext, dest, src, &options)
