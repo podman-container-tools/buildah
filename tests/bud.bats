@@ -6458,6 +6458,78 @@ _EOF
   cmp ${TEST_SCRATCH_DIR}/image1.txt ${TEST_SCRATCH_DIR}/image2.txt
 }
 
+@test "cached build honors TMPDIR when tagging an image" {
+  local contextdir="${TEST_SCRATCH_DIR}/context"
+  local tmpdir
+  local image="img-$(safename)"
+  local build_script="${TEST_SCRATCH_DIR}/build-with-readonly-var-tmp.sh"
+
+  tmpdir=$(mktemp -d /tmp/buildah-tmpdir.XXXXXX)
+  mkdir -p "$contextdir"
+
+  cat > "${contextdir}/Containerfile" << _EOF
+FROM scratch
+COPY marker /marker
+_EOF
+  echo marker > "${contextdir}/marker"
+
+  cat > "$build_script" <<'EOF'
+set -eu
+
+tmpdir=$1
+buildah_binary=$2
+registry_opts=$3
+storage_driver=$4
+contextdir=$5
+image=$6
+
+# Make /var/tmp read-only within this private mount namespace.
+mount --make-rprivate /
+mount --bind /var/tmp /var/tmp
+mount -o remount,bind,ro /var/tmp
+
+# Verify that /var/tmp really is read-only.
+probe="/var/tmp/buildah-tmpdir-readonly-probe-${image}-$$"
+if touch "$probe" 2>/dev/null; then
+  rm -f "$probe"
+  echo "/var/tmp is still writable" >&2
+  exit 1
+fi
+
+export TMPDIR="$tmpdir"
+
+storage_opts=(--root "$tmpdir/root" --runroot "$tmpdir/runroot" --storage-driver "$storage_driver")
+
+"$buildah_binary" $registry_opts "${storage_opts[@]}" \
+  build --layers=true -t "${image}:fresh" "$contextdir"
+
+"$buildah_binary" $registry_opts "${storage_opts[@]}" \
+  build --layers=true -t "${image}:cached" "$contextdir"
+
+# Verify that the cached tag was actually created.
+"$buildah_binary" $registry_opts "${storage_opts[@]}" \
+  inspect "${image}:cached" >/dev/null
+EOF
+
+  if is_rootless; then
+    run_buildah unshare bash "$build_script" \
+      "$tmpdir" "$BUILDAH_BINARY" "$BUILDAH_REGISTRY_OPTS" \
+      "$STORAGE_DRIVER" "$contextdir" "$image"
+  else
+    run env \
+      CONTAINERS_CONF="${CONTAINERS_CONF:-${TEST_SOURCES}/containers.conf}" \
+      timeout --foreground --kill=10 "$BUILDAH_TIMEOUT" \
+      unshare -m bash "$build_script" \
+      "$tmpdir" "$BUILDAH_BINARY" "$BUILDAH_REGISTRY_OPTS" \
+      "$STORAGE_DRIVER" "$contextdir" "$image"
+  fi
+
+  rm -rf "$tmpdir"
+
+  assert "$status" -eq 0 "both builds should succeed with /var/tmp read-only"
+  assert "$output" =~ "Using cache" "the second build should use the cache"
+}
+
 @test "build verify cache behaviour with --cache-ttl=0s" {
   _prefetch alpine
   local contextdir=${TEST_SCRATCH_DIR}/bud/platform
