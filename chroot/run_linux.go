@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/moby/sys/capability"
+	"github.com/moby/sys/mountinfo"
 	"github.com/opencontainers/runc/libcontainer/apparmor"
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/sirupsen/logrus"
@@ -478,12 +479,8 @@ func setupChrootBindMounts(spec *specs.Spec, bundlePath string) (undoBinds func(
 		return undoBinds, err
 	}
 
-	mnts, _ := mount.GetMounts()
+	mnts, _ := mountinfo.Submounts("/sys")
 	for _, m := range mnts {
-		if !strings.HasPrefix(m.Mountpoint, "/sys/") &&
-			m.Mountpoint != "/sys" {
-			continue
-		}
 		subSys := filepath.Join(spec.Root.Path, m.Mountpoint)
 		if err := unix.Mount(m.Mountpoint, subSys, "bind", sysFlags, ""); err != nil {
 			msg := fmt.Sprintf("could not bind mount %q, skipping: %v", m.Mountpoint, err)
