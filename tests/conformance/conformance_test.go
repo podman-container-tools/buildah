@@ -2374,7 +2374,7 @@ var internalTestCases = []testCase{
 		name:           "copy-integration1",
 		contextDir:     "dockerignore/integration1",
 		dockerBuildCLI: true,
-		fsSkip:         []string{"(dir):subdir:mtime", "(dir):subdir:mode"},
+		fsSkip:         []string{"(dir):subdir:mtime"},
 	},
 
 	{
@@ -3171,7 +3171,7 @@ var internalTestCases = []testCase{
 			}
 			return nil
 		},
-		fsSkip:               []string{"(dir):subdir:mtime", "(dir):subdir:(dir):subdir-e:mtime", "(dir):subdir:(dir):subdir-e:mode"},
+		fsSkip:               []string{"(dir):subdir:mtime", "(dir):subdir:(dir):subdir-e:mtime"},
 		failOnExtraFSContent: true,
 		compatScratchConfig:  types.OptionalBoolFalse,
 		dockerBuildCLI:       true,
@@ -3217,10 +3217,7 @@ var internalTestCases = []testCase{
 			}
 			return nil
 		},
-		fsSkip: []string{
-			"(dir):subdir:mtime", "(dir):subdir:(dir):subdir-e:(dir):subdir-f:mtime",
-			"(dir):subdir:(dir):subdir-e:(dir):subdir-f:mode",
-		},
+		fsSkip:               []string{"(dir):subdir:mtime", "(dir):subdir:(dir):subdir-e:(dir):subdir-f:mtime"},
 		failOnExtraFSContent: true,
 		compatScratchConfig:  types.OptionalBoolFalse,
 		dockerBuildCLI:       true,
@@ -3243,7 +3240,7 @@ var internalTestCases = []testCase{
 			}
 			return nil
 		},
-		fsSkip:               []string{"(dir):subdir:mtime", "(dir):subdir:(dir):subdir-f:mtime", "(dir):subdir:(dir):subdir-f:mode"},
+		fsSkip:               []string{"(dir):subdir:mtime", "(dir):subdir:(dir):subdir-f:mtime"},
 		failOnExtraFSContent: true,
 		compatScratchConfig:  types.OptionalBoolFalse,
 		dockerBuildCLI:       true,
@@ -3664,7 +3661,7 @@ var internalTestCases = []testCase{
 		name:                 "dockerignore-allowlist-wildcard-negation",
 		contextDir:           "dockerignore/allowlist/wildcard-negation",
 		dockerBuildCLI:       true,
-		fsSkip:               []string{"(dir):proc", "(dir):sys", "(dir):upload:mtime", "(dir):upload:(dir):cmd:mtime", "(dir):upload:(dir):cmd:mode"},
+		fsSkip:               []string{"(dir):proc", "(dir):sys", "(dir):upload:mtime", "(dir):upload:(dir):cmd:mtime"},
 		failOnExtraFSContent: true,
 	},
 
@@ -3679,7 +3676,7 @@ var internalTestCases = []testCase{
 		name:                 "dockerignore-exceptions-skip",
 		contextDir:           "dockerignore/exceptions-skip",
 		dockerBuildCLI:       true,
-		fsSkip:               []string{"(dir):volume:mtime", "(dir):volume:(dir):data:mtime", "(dir):volume:mode", "(dir):volume:(dir):data:mode"},
+		fsSkip:               []string{"(dir):volume:mtime", "(dir):volume:(dir):data:mtime"},
 		failOnExtraFSContent: true,
 	},
 
@@ -3687,7 +3684,7 @@ var internalTestCases = []testCase{
 		name:                 "dockerignore-exceptions-weirdness-1",
 		contextDir:           "dockerignore/exceptions-weirdness-1",
 		dockerBuildCLI:       true,
-		fsSkip:               []string{"(dir):newdir:mtime", "(dir):newdir:(dir):subdir:mtime", "(dir):newdir:(dir):subdir:mode"},
+		fsSkip:               []string{"(dir):newdir:mtime", "(dir):newdir:(dir):subdir:mtime"},
 		failOnExtraFSContent: true,
 	},
 
@@ -3695,7 +3692,7 @@ var internalTestCases = []testCase{
 		name:                 "dockerignore-exceptions-weirdness-2",
 		contextDir:           "dockerignore/exceptions-weirdness-2",
 		dockerBuildCLI:       true,
-		fsSkip:               []string{"(dir):newdir:mtime", "(dir):newdir:(dir):subdir:mtime", "(dir):newdir:(dir):subdir:mode"},
+		fsSkip:               []string{"(dir):newdir:mtime", "(dir):newdir:(dir):subdir:mtime"},
 		failOnExtraFSContent: true,
 	},
 

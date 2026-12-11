@@ -1848,6 +1848,10 @@ func copierHandlerGet(ctx context.Context, bulkWriter io.Writer, req request, pm
 				// we don't expand any of the contents that are archives
 				options := req.GetOptions
 				options.ExpandArchives = false
+				// Directories already written to the tar. Used so excluded
+				// parents we descend into for a negation still get a TypeDir
+				// header (context mode) when a child is re-included.
+				emittedDirs := make(map[string]struct{})
 				walkfn := func(path string, d fs.DirEntry, err error) error {
 					if err != nil {
 						if options.IgnoreUnreadable && errorIsPermission(err) {
@@ -1938,6 +1942,17 @@ func copierHandlerGet(ctx context.Context, bulkWriter io.Writer, req request, pm
 							return fmt.Errorf("copier: get: error computing path of %q relative to %q: %w", path, req.Root, err)
 						}
 					}
+					// Ensure parent dirs are in the archive with context mode
+					// (excluded-but-descended parents would otherwise be 0755).
+					if err := writeMissingAncestorDirs(ctx, item, path, rel, options, tw, hardlinkChecker, idMappings, chmod, emittedDirs); err != nil {
+						if options.IgnoreUnreadable && errorIsPermission(err) {
+							return ok
+						} else if errors.Is(err, os.ErrNotExist) {
+							logrus.Warningf("copier: file disappeared while reading: %q", path)
+							return nil
+						}
+						return err
+					}
 					// add the item to the outgoing tar stream
 					if err := copierHandlerGetOne(ctx, info, symlinkTarget, rel, path, options, tw, hardlinkChecker, idMappings, chmod); err != nil {
 						if req.GetOptions.IgnoreUnreadable && errorIsPermission(err) {
@@ -1947,6 +1962,9 @@ func copierHandlerGet(ctx context.Context, bulkWriter io.Writer, req request, pm
 							return nil
 						}
 						return err
+					}
+					if d.IsDir() {
+						emittedDirs[rel] = struct{}{}
 					}
 					includedPaths = append(includedPaths, rel)
 					return ok
@@ -2024,6 +2042,38 @@ func copierHandlerGet(ctx context.Context, bulkWriter io.Writer, req request, pm
 		return tw.Close()
 	}
 	return &response{Stat: statResponse.Stat, Get: getResponse{}}, cb, nil
+}
+
+// writeMissingAncestorDirs writes TypeDir headers for parents of absPath that
+// are not yet in the archive. tarName is the already-final header name of the
+// included child; parent header names are filepath.Dir(tarName).
+func writeMissingAncestorDirs(ctx context.Context, walkRoot, absPath, tarName string, options GetOptions, tw *tar.Writer, hardlinkChecker *hardlinkChecker, idMappings *idtools.IDMappings, chmod *mode.Set, emittedDirs map[string]struct{}) error {
+	parentPath := filepath.Dir(absPath)
+	parentName := filepath.Dir(tarName)
+	if parentPath == walkRoot || parentName == "." || parentName == string(os.PathSeparator) {
+		return nil
+	}
+	if err := writeMissingAncestorDirs(ctx, walkRoot, parentPath, parentName, options, tw, hardlinkChecker, idMappings, chmod, emittedDirs); err != nil {
+		return err
+	}
+	if _, ok := emittedDirs[parentName]; ok {
+		return nil
+	}
+	st, err := os.Lstat(parentPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("copier: get: lstat %q: %w", parentPath, err)
+	}
+	if !st.IsDir() {
+		return nil
+	}
+	if err := copierHandlerGetOne(ctx, st, "", parentName, parentPath, options, tw, hardlinkChecker, idMappings, chmod); err != nil {
+		return err
+	}
+	emittedDirs[parentName] = struct{}{}
+	return nil
 }
 
 func handleRename(rename map[string]string, name string) string {
