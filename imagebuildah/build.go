@@ -31,6 +31,7 @@ import (
 	"go.podman.io/buildah/internal/ctxreader"
 	internalUtil "go.podman.io/buildah/internal/util"
 	"go.podman.io/buildah/pkg/parse"
+	pkgutil "go.podman.io/buildah/pkg/util"
 	"go.podman.io/buildah/util"
 	"go.podman.io/common/libimage"
 	"go.podman.io/common/pkg/config"
@@ -120,8 +121,17 @@ func BuildDockerfiles(ctx context.Context, store storage.Store, options define.B
 		}
 	}
 
+	var contextAbs string
+	if options.ContextDirectory != "" {
+		contextAbs, err = filepath.Abs(options.ContextDirectory)
+		if err != nil {
+			return "", nil, fmt.Errorf("resolving context directory %q: %w", options.ContextDirectory, err)
+		}
+	}
+
 	for _, dfile := range paths {
 		var data io.Reader
+		preprocess := strings.HasSuffix(dfile, ".in")
 
 		if strings.HasPrefix(dfile, "http://") || strings.HasPrefix(dfile, "https://") {
 			logger.Debugf("reading remote Dockerfile %q", dfile)
@@ -139,15 +149,33 @@ func BuildDockerfiles(ctx context.Context, store storage.Store, options define.B
 			}
 			data = resp.Body
 		} else {
-			dinfo, err := os.Stat(dfile)
-			if err != nil {
-				// If the Dockerfile isn't available, try again with
-				// context directory prepended (if not prepended yet).
-				if !strings.HasPrefix(dfile, options.ContextDirectory) {
-					dfile = filepath.Join(options.ContextDirectory, dfile)
-					dinfo, err = os.Stat(dfile)
+			if contextAbs != "" {
+				dfileAbs := dfile
+				if !filepath.IsAbs(dfileAbs) {
+					if _, err := os.Lstat(dfileAbs); err == nil {
+						dfileAbs, err = filepath.Abs(dfileAbs)
+						if err != nil {
+							return "", nil, fmt.Errorf("resolving containerfile %q: %w", dfile, err)
+						}
+					} else {
+						dfileAbs = filepath.Join(contextAbs, dfileAbs)
+					}
+				}
+
+				// Only RESOLVE_IN_ROOT when -f is under the context.
+				// External -f (Docker/man-page behavior) is read as a host path.
+				if contextRoot, inContextPath, underContext := containerfileUnderContext(contextAbs, dfileAbs); underContext {
+					resolved, err := pkgutil.ResolveInContext(contextRoot, inContextPath)
+					if err != nil {
+						return "", nil, fmt.Errorf("resolving containerfile %q: %w", dfile, err)
+					}
+					dfile = resolved
+				} else {
+					dfile = dfileAbs
 				}
 			}
+
+			dinfo, err := os.Stat(dfile)
 			if err != nil {
 				return "", nil, err
 			}
@@ -173,7 +201,7 @@ func BuildDockerfiles(ctx context.Context, store storage.Store, options define.B
 		}
 
 		// pre-process Dockerfiles with ".in" suffix
-		if strings.HasSuffix(dfile, ".in") {
+		if preprocess {
 			pData, err := preprocessContainerfileContents(ctx, logger, dfile, data, options.ContextDirectory, options.CPPFlags)
 			if err != nil {
 				return "", nil, err
@@ -819,4 +847,45 @@ func baseImages(dockerfilenames []string, dockerfilecontents [][]byte, from stri
 		}
 	}
 	return baseImages, nil
+}
+
+// relativeUnder reports whether target is lexically inside root (does not
+// traverse above it with "..").
+func relativeUnder(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// containerfileUnderContext reports whether dfileAbs is inside contextAbs.
+// When true, it returns the context root and path under that root so
+// ResolveInContext can apply RESOLVE_IN_ROOT semantics; external -f paths
+// are read as host paths.
+func containerfileUnderContext(contextAbs, dfileAbs string) (string, string, bool) {
+	if relativeUnder(contextAbs, dfileAbs) {
+		return contextAbs, dfileAbs, true
+	}
+
+	// If lexical check didn't match, an ancestor directory of dfileAbs may
+	// traverse symlinks into contextAbs (for example, context accessed via
+	// a symlinked parent directory). Walk up ancestor directories so symlinks
+	// inside the context cannot escape before reaching it.
+	contextReal, err := filepath.EvalSymlinks(contextAbs)
+	if err != nil {
+		return "", "", false
+	}
+	dir := filepath.Dir(dfileAbs)
+	tail := filepath.Base(dfileAbs)
+	for {
+		if dirReal, err := filepath.EvalSymlinks(dir); err == nil {
+			if relativeUnder(contextReal, dirReal) {
+				return contextReal, filepath.Join(dirReal, tail), true
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", "", false
+		}
+		tail = filepath.Join(filepath.Base(dir), tail)
+		dir = parent
+	}
 }
