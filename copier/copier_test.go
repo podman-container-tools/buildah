@@ -1792,7 +1792,8 @@ func testGetMultiple(ctx context.Context, t *testing.T, expectedGetError error) 
 						"file-b",
 						"link-c",
 						"hlink-0",
-						// "subdir-a/file-c", // strings.HasPrefix("**/*-c", "subdir-a/") is false
+						"subdir-a/",
+						"subdir-a/file-c",
 						"subdir-b/",
 						"subdir-b/file-n",
 						"subdir-b/file-o",
@@ -1918,8 +1919,9 @@ func testGetMultiple(ctx context.Context, t *testing.T, expectedGetError error) 
 					pattern: ".",
 					exclude: []string{"*", "!**/*-c"},
 					items: []string{
-						// "subdir-a/file-c", // strings.HasPrefix("**/*-c", "subdir-a/") is false
 						"link-c",
+						"subdir-a/",
+						"subdir-a/file-c",
 						"subdir-c/",
 						"subdir-c/file-p",
 						"subdir-c/file-q",
@@ -4596,4 +4598,40 @@ func testAttemptUnpackDockerCompatibility(t *testing.T) {
 	extractedNestedPath := filepath.Join(dest, "should-not-be-extracted.txt")
 	_, err = os.Stat(extractedNestedPath)
 	assert.True(t, os.IsNotExist(err), "contents of nested.tar.gz should not have been extracted")
+}
+
+// Excluded parents re-opened for a negation must keep context mode after Get→Put
+// (otherwise Put invents them at 0755). Also covers nested ancestors.
+func TestGetPreservesExcludedAncestorDirMode(t *testing.T) {
+	couldChroot := canChroot
+	canChroot = false
+	defer func() { canChroot = couldChroot }()
+
+	src, dest := t.TempDir(), t.TempDir()
+	a := filepath.Join(src, "a")
+	b := filepath.Join(a, "b")
+	require.NoError(t, os.Mkdir(a, 0o771))
+	require.NoError(t, os.Chmod(a, 0o771))
+	require.NoError(t, os.Mkdir(b, 0o775))
+	require.NoError(t, os.Chmod(b, 0o775))
+	require.NoError(t, os.WriteFile(filepath.Join(b, "keep.txt"), []byte("a"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(b, "drop.txt"), []byte("b"), 0o644))
+
+	var buf bytes.Buffer
+	require.NoError(t, GetContext(t.Context(), src, src, GetOptions{
+		Excludes: []string{"a", "!a/b/keep.txt"},
+	}, []string{"."}, &buf))
+	require.NoError(t, PutContext(t.Context(), dest, dest, PutOptions{}, &buf))
+
+	for _, dir := range []string{"a", "a/b"} {
+		want, err := os.Lstat(filepath.Join(src, dir))
+		require.NoError(t, err)
+		got, err := os.Lstat(filepath.Join(dest, dir))
+		require.NoError(t, err, dir)
+		assert.Equal(t, want.Mode().Perm(), got.Mode().Perm(), dir)
+	}
+	_, err := os.Stat(filepath.Join(dest, "a", "b", "keep.txt"))
+	require.NoError(t, err)
+	_, err = os.Stat(filepath.Join(dest, "a", "b", "drop.txt"))
+	assert.True(t, os.IsNotExist(err))
 }
