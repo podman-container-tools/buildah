@@ -39,6 +39,27 @@ load helpers
 
   run_buildah 125 config --shell 'AB "CD' $cid
   expect_output --substring 'parsing --shell "AB \\"CD": invalid command line string'
+
+  run_buildah 125 config --port 80, $cid
+  expect_output --substring 'parsing --port "80,": invalid port'
+
+  run_buildah 125 config --port -8080 $cid
+  expect_output --substring 'parsing --port "-8080": invalid port'
+
+  run_buildah 125 config --port 80-,443- $cid
+  expect_output --substring 'parsing --port "80-,443-": invalid port range'
+
+  run_buildah 125 config --port abc $cid
+  expect_output --substring 'parsing --port "abc": invalid port'
+
+  run_buildah 125 config --port 65536 $cid
+  expect_output --substring 'parsing --port "65536": invalid port'
+
+  run_buildah 125 config --port 8010-8000 $cid
+  expect_output --substring 'parsing --port "8010-8000": invalid port range'
+
+  run_buildah 125 config --port 80/foo $cid
+  expect_output --substring 'parsing --port "80/foo": unsupported protocol "foo"'
 }
 
 function check_matrix() {
@@ -197,7 +218,7 @@ function check_matrix() {
   expect_output "VALUE1,VALUE2"
   run_buildah inspect              --format '{{index .ImageAnnotations "ANNOTATION"}}' $cid
   expect_output "VALUE1,VALUE2"
-  check_matrix 'Config.ExposedPorts' 'map[12345:{}]'
+  check_matrix 'Config.ExposedPorts' 'map[12345/tcp:{}]'
   check_matrix 'Config.Env'          '[VARIABLE=VALUE1,VALUE2]'
   check_matrix 'Config.Labels.LABEL' 'VALUE'
 
@@ -234,6 +255,9 @@ function check_matrix() {
    --variant abc \
    --user likes:things \
    --port 12345 \
+   --port 53/udp \
+   --port 8000-8002/UDP \
+   --port 8080/ \
    --env VARIABLE=VALUE1,VALUE2 \
    --entrypoint /ENTRYPOINT \
    --cmd COMMAND-OR-ARGS \
@@ -276,7 +300,7 @@ function check_matrix() {
   check_matrix 'Config.Cmd'          '[COMMAND-OR-ARGS]'
   check_matrix 'Config.Entrypoint'   '[/bin/sh -c /ENTRYPOINT]'
   check_matrix 'Config.Env'          '[VARIABLE=VALUE1,VALUE2]'
-  check_matrix 'Config.ExposedPorts' 'map[12345:{}]'
+  check_matrix 'Config.ExposedPorts' 'map[12345/tcp:{} 53/udp:{} 8000/udp:{} 8001/udp:{} 8002/udp:{} 8080/tcp:{}]'
   check_matrix 'Config.Labels.exec'  'podman run -it --mount=type=bind,bind-propagation=Z,source=foo,destination=bar /script buz'
   check_matrix 'Config.Labels.LABEL' 'VALUE'
   check_matrix 'Config.StopSignal'   'SIGINT'
@@ -432,6 +456,7 @@ EOF
    --env VARIABLE=VALUE1,VALUE2 \
    --label LABEL=VALUE \
    --port 12345 \
+   --port 80/TCP \
    --annotation ANNOTATION=VALUE1,VALUE2 \
   $cid
 
@@ -443,7 +468,7 @@ EOF
   check_matrix 'Config.Volumes'      "map[/VOLUME:{}]"
   check_matrix 'Config.Env'          '[VARIABLE=VALUE1,VALUE2]'
   check_matrix 'Config.Labels.LABEL' 'VALUE'
-  check_matrix 'Config.ExposedPorts' 'map[12345:{}]'
+  check_matrix 'Config.ExposedPorts' 'map[12345/tcp:{} 80/tcp:{}]'
   run_buildah inspect --type=image --format '{{index .ImageAnnotations "ANNOTATION"}}' scratch-image-oci
   expect_output "VALUE1,VALUE2"
   run_buildah inspect              --format '{{index .ImageAnnotations "ANNOTATION"}}' $cid
@@ -455,6 +480,7 @@ EOF
    --env VARIABLE- \
    --label LABEL- \
    --port 12345- \
+   --port 80/tcp- \
    --annotation ANNOTATION- \
   $cid
 
@@ -485,4 +511,28 @@ EOF
   expect_output "COINCIDENCE"
 
   check_matrix 'Config.Volumes'      "map[]"
+}
+
+@test "config --port rewrites ports stored as typed" {
+  # ONBUILD EXPOSE stores its ports as typed, as "config --port" used to.
+  run_buildah from --quiet --pull=false $WITH_POLICY_JSON scratch
+  cid=$output
+  run_buildah config --onbuild "EXPOSE 80" --onbuild "EXPOSE 8000-8002" $cid
+  run_buildah commit --format docker $WITH_POLICY_JSON $cid onbuild-ports
+  run_buildah from --quiet --pull=false $WITH_POLICY_JSON onbuild-ports
+  cid=$output
+  run_buildah inspect --format '{{.OCIv1.Config.ExposedPorts}}' $cid
+  expect_output "map[80:{} 8000-8002:{}]"
+
+  run_buildah config --port 80/tcp- --port 8001- $cid
+  run_buildah inspect --format '{{.OCIv1.Config.ExposedPorts}}' $cid
+  expect_output "map[8000/tcp:{} 8002/tcp:{}]"
+  run_buildah inspect --format '{{.Docker.Config.ExposedPorts}}' $cid
+  expect_output "map[8000/tcp:{} 8002/tcp:{}]"
+
+  run_buildah from --quiet --pull=false $WITH_POLICY_JSON onbuild-ports
+  cid=$output
+  run_buildah config --port 80 $cid
+  run_buildah inspect --format '{{.OCIv1.Config.ExposedPorts}}' $cid
+  expect_output "map[80/tcp:{} 8000/tcp:{} 8001/tcp:{} 8002/tcp:{}]"
 }
