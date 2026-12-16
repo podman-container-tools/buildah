@@ -215,8 +215,8 @@ load helpers
   run_buildah add $cid ./docker.json /
   run_buildah run $cid ls /docker.json
 
-  run_buildah add $cid tools/Makefile /
-  run_buildah run $cid ls /Makefile
+  run_buildah add $cid digest/README.md /
+  run_buildah run $cid ls /README.md
 }
 
 @test "add --ignorefile" {

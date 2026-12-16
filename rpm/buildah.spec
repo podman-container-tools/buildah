@@ -169,7 +169,8 @@ cp bin/wait %{buildroot}/%{_bindir}/%{name}-wait
 cp bin/grpcnoop %{buildroot}/%{_bindir}/%{name}-grpcnoop
 cp bin/pipeloop %{buildroot}/%{_bindir}/%{name}-pipeloop
 
-rm %{buildroot}%{_datadir}/%{name}/test/system/tools/build/*
+# The system tests do not use the documentation and lint tools.
+rm -rf %{buildroot}%{_datadir}/%{name}/test/system/tools
 
 #define license tag if not already defined
 %{!?_licensedir:%global license %doc}
