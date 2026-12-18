@@ -3,11 +3,13 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"go.podman.io/buildah/imagebuildah"
 	buildahcli "go.podman.io/buildah/pkg/cli"
+	"go.podman.io/buildah/pkg/tmpdir"
 	"go.podman.io/buildah/util"
 )
 
@@ -84,6 +86,18 @@ func buildCmd(c *cobra.Command, inputArgs []string, iopts buildahcli.BuildOption
 	if err != nil {
 		return err
 	}
+
+	// GenBuildOptions fetches remote contexts, but leaves relative Containerfile
+	// paths unchanged. Resolve them against the fetched context rather than the
+	// current working directory.
+	if len(inputArgs) > 0 && tmpdir.IsRemoteContext(inputArgs[0]) {
+		for i, containerfile := range containerfiles {
+			if !filepath.IsAbs(containerfile) && containerfile != "-" {
+				containerfiles[i] = filepath.Join(options.ContextDirectory, containerfile)
+			}
+		}
+	}
+
 	defer func() {
 		for _, f := range removeAll {
 			os.RemoveAll(f)

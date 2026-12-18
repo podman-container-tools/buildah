@@ -126,6 +126,68 @@ func TestParseGitBuildContext(t *testing.T) {
 	})
 }
 
+func TestIsRemoteContext(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		context string
+		want    bool
+	}{
+		{
+			name:    "HTTP URL",
+			context: "http://example.com/context.tar",
+			want:    true,
+		},
+		{
+			name:    "HTTPS URL",
+			context: "https://example.com/context.tar",
+			want:    true,
+		},
+		{
+			name:    "Git URL",
+			context: "git://github.com/containers/buildah.git",
+			want:    true,
+		},
+		{
+			name:    "GitHub shorthand",
+			context: "github.com/containers/buildah",
+			want:    true,
+		},
+		{
+			name:    "local directory",
+			context: "/tmp/context",
+			want:    false,
+		},
+		{
+			name:    "relative directory",
+			context: "context",
+			want:    false,
+		},
+		{
+			name:    "stdin",
+			context: "-",
+			want:    false,
+		},
+		{
+			name:    "SSH URL",
+			context: "ssh://github.com/containers/buildah.git",
+			want:    false,
+		},
+		{
+			name:    "SCP-style Git URL",
+			context: "git@github.com:containers/buildah.git",
+			want:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsRemoteContext(tt.context))
+		})
+	}
+}
+
 func TestForURLFailedDownloadCleanup(t *testing.T) {
 	t.Parallel()
 	parent := t.TempDir()
