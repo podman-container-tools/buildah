@@ -20,10 +20,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cyphar/filepath-securejoin"
 	"github.com/opencontainers/runtime-spec/specs-go"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"go.podman.io/buildah/define"
+	"go.podman.io/buildah/internal/urlsource"
 	"go.podman.io/buildah/pkg/buildoutput"
 	"go.podman.io/buildah/pkg/parse"
 	"go.podman.io/buildah/pkg/tmpdir"
@@ -177,6 +179,17 @@ func GenBuildOptions(c *cobra.Command, inputArgs []string, iopts BuildOptions) (
 			// Delete it later.
 			removeAll = append(removeAll, tempDir)
 			contextDir = filepath.Join(tempDir, subDir)
+
+			// Resolve relative Containerfile paths against the fetched context.
+			for i, containerfile := range containerfiles {
+				if filepath.IsAbs(containerfile) || urlsource.IsHTTPOrHTTPS(containerfile) {
+					continue
+				}
+				containerfiles[i], err = securejoin.SecureJoin(contextDir, containerfile)
+				if err != nil {
+					return options, nil, nil, fmt.Errorf("resolving Containerfile path %q in build context: %w", containerfile, err)
+				}
+			}
 		} else {
 			// Nope, it was local.  Use it as is.
 			absDir, err := filepath.Abs(cliArgs[0])

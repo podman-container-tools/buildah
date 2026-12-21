@@ -3738,6 +3738,34 @@ function validate_instance_compression {
   _test_http http-context-subdir context.tar -f context/Dockerfile
 }
 
+@test "bud resolves relative Containerfile paths inside remote contexts" {
+  local workdir=${TEST_SCRATCH_DIR}/remote-context-work
+  local contentdir=${TEST_SCRATCH_DIR}/remote-context-content
+  local httpdir=${TEST_SCRATCH_DIR}/remote-context-http
+  mkdir -p "$workdir/nested" "$contentdir/nested" "$httpdir"
+
+  cat > "$contentdir/nested/Dockerfile" << _EOF
+FROM scratch
+LABEL source=remote
+_EOF
+
+  cat > "$workdir/nested/Dockerfile" << _EOF
+FROM scratch
+LABEL source=local
+_EOF
+
+  tar -czf "$httpdir/context.tar.gz" -C "$contentdir" .
+  starthttpd "$httpdir"
+
+  cd "$workdir"
+  run_buildah build $WITH_POLICY_JSON \
+    -t remote-context-test \
+    -f nested/Dockerfile \
+    "http://0.0.0.0:${HTTP_SERVER_PORT}/context.tar.gz"
+
+  run_buildah inspect --format '{{index .OCIv1.Config.Labels "source"}}' remote-context-test
+  expect_output "remote"
+}
 
 @test "bud-insecure-https-context" {
   _prefetch busybox
