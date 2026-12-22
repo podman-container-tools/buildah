@@ -116,27 +116,27 @@ Values can be *NONE*, "*CMD* ..." (run the specified command directly), or
 "*CMD-SHELL* ..." (run the specified command using the system's shell), or the
 empty value (remove a previously-set value and related settings).
 
-Note: this setting is not present in the OCIv1 image format, so it is discarded when writing images using OCIv1 formats.
+Note: This setting is preserved in OCIv1 images using Docker-compatible configuration extensions.
 
 **--healthcheck-interval** *interval*
 
 Specify how often the command specified using the *--healthcheck* option should
 be run.
 
-Note: this setting is not present in the OCIv1 image format, so it is discarded when writing images using OCIv1 formats.
+Note: This setting is preserved in OCIv1 images using Docker-compatible configuration extensions.
 
 **--healthcheck-retries** *count*
 
 Specify how many times the command specified using the *--healthcheck* option
 can fail before the container is considered to be unhealthy.
 
-Note: this setting is not present in the OCIv1 image format, so it is discarded when writing images using OCIv1 formats.
+Note: This setting is preserved in OCIv1 images using Docker-compatible configuration extensions.
 
 **--healthcheck-start-interval** *interval*
 
 Specify the time between health checks during the start period.
 
-Note: this setting is not present in the OCIv1 image format, so it is discarded when writing images using OCIv1 formats.
+Note: This setting is preserved in OCIv1 images using Docker-compatible configuration extensions.
 
 **--healthcheck-start-period** *interval*
 
@@ -147,7 +147,7 @@ failures will be attributed to the container not yet having fully started, and
 will not be counted as errors.  After the command succeeds, or the time period
 has elapsed, failures will be counted as errors.
 
-Note: this setting is not present in the OCIv1 image format, so it is discarded when writing images using OCIv1 formats.
+Note: This setting is preserved in OCIv1 images using Docker-compatible configuration extensions.
 
 **--healthcheck-timeout** *interval*
 
@@ -156,7 +156,7 @@ Specify how long to wait after starting the command specified using the
 the command has not returned within this time, it should be considered to have
 failed.
 
-Note: this setting is not present in the OCIv1 image format, so it is discarded when writing images using OCIv1 formats.
+Note: This setting is preserved in OCIv1 images using Docker-compatible configuration extensions.
 
 **--history-comment** *comment*
 
