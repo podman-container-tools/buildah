@@ -9557,6 +9557,23 @@ EOF
   assert "$glob_json_diffid1" = "$glob_json_diffid2" "COPY --link with glob *.json should have consistent diffID"
 }
 
+@test "bud COPY glob with brackets in context path" {
+  _prefetch alpine
+  local contextdir="${TEST_SCRATCH_DIR}/[ CODE ]/code"
+  local imgname="img-$(safename)"
+  mkdir -p "$contextdir"
+
+  printf '{}\n' > "$contextdir/package.json"
+  printf '{}\n' > "$contextdir/package-lock.json"
+  cat > "$contextdir/Containerfile" <<'EOF'
+FROM alpine
+COPY package*.json /app/
+RUN test -f /app/package.json && test -f /app/package-lock.json
+EOF
+
+  run_buildah build $WITH_POLICY_JSON -t "$imgname" "$contextdir"
+}
+
 @test "bud --link cache behavior basic" {
   _prefetch alpine
   local contextdir=${TEST_SCRATCH_DIR}/bud/link-cache
