@@ -3630,6 +3630,240 @@ func testStatAllowEmptyWildcard(t *testing.T) {
 	})
 }
 
+func TestStatAndGetWithGlobCharactersInRootNoChroot(t *testing.T) {
+	couldChroot := canChroot
+	canChroot = false
+	defer func() { canChroot = couldChroot }()
+	testStatAndGetWithGlobCharactersInRoot(t)
+}
+
+func testStatAndGetWithGlobCharactersInRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "[ CODE ]", "code")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	for _, name := range []string{"package.json", "package-lock.json"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("{}\n"), 0o644))
+	}
+	nested := filepath.Join(root, "nested")
+	require.NoError(t, os.MkdirAll(nested, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(nested, "package-deep.json"), []byte("{}\n"), 0o644))
+	literalName := "file[1].json"
+	require.NoError(t, os.WriteFile(filepath.Join(root, literalName), []byte("literal"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "file1.json"), []byte("decoy"), 0o644))
+
+	stats, err := StatContext(t.Context(), root, root, StatOptions{}, []string{filepath.Join(root, "package*.json")})
+	require.NoError(t, err)
+	require.Len(t, stats, 1)
+	require.Empty(t, stats[0].Error)
+	require.ElementsMatch(t, []string{
+		filepath.Join(root, "package.json"),
+		filepath.Join(root, "package-lock.json"),
+	}, stats[0].Globbed)
+
+	stats, err = StatContext(t.Context(), root, root, StatOptions{}, []string{filepath.Join(root, "**", "package*.json")})
+	require.NoError(t, err)
+	require.Len(t, stats, 1)
+	require.Empty(t, stats[0].Error)
+	require.ElementsMatch(t, []string{
+		filepath.Join(root, "package.json"),
+		filepath.Join(root, "package-lock.json"),
+		filepath.Join(nested, "package-deep.json"),
+	}, stats[0].Globbed)
+
+	stats, err = StatContext(t.Context(), root, root, StatOptions{}, []string{filepath.Join(root, "nest*", "**", "*.json")})
+	require.NoError(t, err)
+	require.Len(t, stats, 1)
+	require.Empty(t, stats[0].Error)
+	require.Equal(t, []string{filepath.Join(nested, "package-deep.json")}, stats[0].Globbed)
+
+	err = GetContext(t.Context(), root, root, GetOptions{}, []string{"package-lock.json"}, io.Discard)
+	require.NoError(t, err)
+	err = GetContext(t.Context(), root, root, GetOptions{}, []string{filepath.Join("**", "package-deep.json")}, io.Discard)
+	require.NoError(t, err)
+	var tarStream bytes.Buffer
+	err = GetContext(t.Context(), root, root, GetOptions{}, []string{GlobPatternForPath(literalName)}, &tarStream)
+	require.NoError(t, err)
+	tr := tar.NewReader(&tarStream)
+	header, err := tr.Next()
+	require.NoError(t, err)
+	require.Equal(t, literalName, header.Name)
+	contents, err := io.ReadAll(tr)
+	require.NoError(t, err)
+	require.Equal(t, "literal", string(contents))
+	_, err = tr.Next()
+	require.ErrorIs(t, err, io.EOF)
+	if os.PathSeparator == '/' {
+		backslashName := `file\name.json`
+		require.NoError(t, os.WriteFile(filepath.Join(root, backslashName), []byte("{}\n"), 0o644))
+		err = GetContext(t.Context(), root, root, GetOptions{}, []string{GlobPatternForPath(backslashName)}, io.Discard)
+		require.NoError(t, err)
+	}
+
+	outerRoot := t.TempDir()
+	decoyDirectory := filepath.Join(outerRoot, "C", "code")
+	require.NoError(t, os.MkdirAll(decoyDirectory, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(decoyDirectory, "package.json"), []byte("wrong\n"), 0o644))
+	starDirectory := filepath.Join(outerRoot, "*", "code")
+	require.NoError(t, os.MkdirAll(starDirectory, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(starDirectory, "package.json"), []byte("star\n"), 0o644))
+	specialDirectory := filepath.Join(outerRoot, "[ CODE ]", "code")
+	require.NoError(t, os.MkdirAll(specialDirectory, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(specialDirectory, "package.json"), []byte("{}\n"), 0o644))
+	specialNestedDirectory := filepath.Join(specialDirectory, "nested")
+	require.NoError(t, os.MkdirAll(specialNestedDirectory, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(specialNestedDirectory, "package-deep.json"), []byte("{}\n"), 0o644))
+	starBracketDirectory := filepath.Join(outerRoot, "*", "[ab]")
+	require.NoError(t, os.MkdirAll(starBracketDirectory, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(starBracketDirectory, "decoy.txt"), []byte("decoy\n"), 0o644))
+	wantedDirectory := filepath.Join(outerRoot, "x", "a")
+	require.NoError(t, os.MkdirAll(wantedDirectory, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(wantedDirectory, "wanted.txt"), []byte("wanted\n"), 0o644))
+	stats, err = StatContext(t.Context(), outerRoot, specialDirectory, StatOptions{}, []string{"package*.json"})
+	require.NoError(t, err)
+	require.Len(t, stats, 1)
+	require.Empty(t, stats[0].Error)
+	require.Equal(t, []string{"package.json"}, stats[0].Globbed)
+	err = GetContext(t.Context(), outerRoot, specialDirectory, GetOptions{}, []string{"package*.json"}, io.Discard)
+	require.NoError(t, err)
+
+	absoluteGlob := filepath.Join(specialDirectory, "package*.json")
+	stats, err = StatContext(t.Context(), outerRoot, specialDirectory, StatOptions{}, []string{absoluteGlob})
+	require.NoError(t, err)
+	require.Len(t, stats, 1)
+	require.Empty(t, stats[0].Error)
+	require.Equal(t, []string{filepath.Join(specialDirectory, "package.json")}, stats[0].Globbed)
+
+	var absoluteTarStream bytes.Buffer
+	err = GetContext(t.Context(), outerRoot, specialDirectory, GetOptions{}, []string{absoluteGlob}, &absoluteTarStream)
+	require.NoError(t, err)
+	absoluteTarReader := tar.NewReader(&absoluteTarStream)
+	header, err = absoluteTarReader.Next()
+	require.NoError(t, err)
+	require.Equal(t, "package.json", header.Name)
+	absoluteContents, err := io.ReadAll(absoluteTarReader)
+	require.NoError(t, err)
+	require.Equal(t, "{}\n", string(absoluteContents))
+	_, err = absoluteTarReader.Next()
+	require.ErrorIs(t, err, io.EOF)
+
+	parentRootGlob := filepath.Join(specialDirectory, "package*.json")
+	parentRootRecursiveGlob := filepath.Join(specialDirectory, "**", "package*.json")
+	type globTestCase struct {
+		name         string
+		root         string
+		glob         string
+		wantGlobbed  []string
+		wantContents []string
+	}
+	tests := []globTestCase{
+		{
+			name:         "parent-root-absolute-glob",
+			root:         outerRoot,
+			glob:         parentRootGlob,
+			wantGlobbed:  []string{filepath.Join(specialDirectory, "package.json")},
+			wantContents: []string{"{}\n"},
+		},
+		{
+			name: "parent-root-absolute-recursive-glob",
+			root: outerRoot,
+			glob: parentRootRecursiveGlob,
+			wantGlobbed: []string{
+				filepath.Join(specialDirectory, "package.json"),
+				filepath.Join(specialNestedDirectory, "package-deep.json"),
+			},
+			wantContents: []string{"{}\n", "{}\n"},
+		},
+		{
+			name:         "relative-glob",
+			root:         outerRoot,
+			glob:         filepath.Join("[ CODE ]", "code", "package*.json"),
+			wantGlobbed:  []string{filepath.Join("[ CODE ]", "code", "package.json")},
+			wantContents: []string{"{}\n"},
+		},
+		{
+			name: "relative-recursive-glob",
+			root: outerRoot,
+			glob: filepath.Join("[ CODE ]", "code", "**", "package*.json"),
+			wantGlobbed: []string{
+				filepath.Join("[ CODE ]", "code", "package.json"),
+				filepath.Join("[ CODE ]", "code", "nested", "package-deep.json"),
+			},
+			wantContents: []string{"{}\n", "{}\n"},
+		},
+		{
+			name: "relative-wildcard-directory-glob",
+			root: outerRoot,
+			glob: filepath.Join("*", "code", "package*.json"),
+			wantGlobbed: []string{
+				filepath.Join("*", "code", "package.json"),
+				filepath.Join("C", "code", "package.json"),
+				filepath.Join("[ CODE ]", "code", "package.json"),
+			},
+			wantContents: []string{"star\n", "wrong\n", "{}\n"},
+		},
+		{
+			name:         "relative-wildcard-then-character-class-glob",
+			root:         outerRoot,
+			glob:         filepath.Join("*", "[ab]", "*.txt"),
+			wantGlobbed:  []string{filepath.Join("x", "a", "wanted.txt")},
+			wantContents: []string{"wanted\n"},
+		},
+	}
+	if os.PathSeparator == '/' {
+		tests = append(tests, globTestCase{
+			name:         "filesystem-root-absolute-glob",
+			root:         string(os.PathSeparator),
+			glob:         parentRootGlob,
+			wantGlobbed:  []string{filepath.Join(specialDirectory, "package.json")},
+			wantContents: []string{"{}\n"},
+		})
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stats, err := StatContext(t.Context(), test.root, test.root, StatOptions{}, []string{test.glob})
+			require.NoError(t, err)
+			require.Len(t, stats, 1)
+			require.Empty(t, stats[0].Error)
+			require.ElementsMatch(t, test.wantGlobbed, stats[0].Globbed)
+
+			var tarStream bytes.Buffer
+			err = GetContext(t.Context(), test.root, test.root, GetOptions{}, []string{test.glob}, &tarStream)
+			require.NoError(t, err)
+			tr := tar.NewReader(&tarStream)
+			var contents []string
+			for {
+				_, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				require.NoError(t, err)
+				content, err := io.ReadAll(tr)
+				require.NoError(t, err)
+				contents = append(contents, string(content))
+			}
+			require.ElementsMatch(t, test.wantContents, contents)
+		})
+	}
+
+	classRoot := t.TempDir()
+	for _, test := range []struct {
+		directory, name string
+	}{
+		{"a", "one.txt"},
+		{"b", "two.txt"},
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Join(classRoot, test.directory), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(classRoot, test.directory, test.name), []byte("{}\n"), 0o644))
+	}
+	stats, err = StatContext(t.Context(), classRoot, classRoot, StatOptions{}, []string{filepath.Join("[ab]", "*.txt")})
+	require.NoError(t, err)
+	require.Len(t, stats, 1)
+	require.Empty(t, stats[0].Error)
+	require.ElementsMatch(t, []string{
+		filepath.Join("a", "one.txt"),
+		filepath.Join("b", "two.txt"),
+	}, stats[0].Globbed)
+}
+
 func TestGetDisallowWildcardNoChrootNoCancel(t *testing.T) {
 	couldChroot := canChroot
 	canChroot = false

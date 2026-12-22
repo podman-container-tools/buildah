@@ -80,7 +80,7 @@ func extendedGlob(pattern string) (matches []string, err error) {
 		}
 		return subdirectories
 	}
-	expandPatterns := func(pattern string) []string {
+	expandPatterns := func(pattern string) ([]string, error) {
 		components := []string{}
 		dir := pattern
 		file := ""
@@ -95,10 +95,16 @@ func extendedGlob(pattern string) (matches []string, err error) {
 		for i := range components {
 			var nextPatterns []string
 			if components[i] == "**" {
-				for _, parent := range patterns {
-					nextSubdirs := subdirs(parent)
-					for _, nextSubdir := range nextSubdirs {
-						nextPatterns = append(nextPatterns, filepath.Join(parent, nextSubdir))
+				for _, parentPattern := range patterns {
+					parents, err := filepath.Glob(parentPattern)
+					if err != nil {
+						return nil, err
+					}
+					for _, parent := range parents {
+						nextSubdirs := subdirs(parent)
+						for _, nextSubdir := range nextSubdirs {
+							nextPatterns = append(nextPatterns, GlobPatternForPath(filepath.Join(parent, nextSubdir)))
+						}
 					}
 				}
 			} else {
@@ -117,9 +123,12 @@ func extendedGlob(pattern string) (matches []string, err error) {
 				seen[nextPattern] = struct{}{}
 			}
 		}
-		return patterns
+		return patterns, nil
 	}
-	patterns := expandPatterns(pattern)
+	patterns, err := expandPatterns(pattern)
+	if err != nil {
+		return nil, err
+	}
 	for _, pattern := range patterns {
 		theseMatches, err := filepath.Glob(pattern)
 		if err != nil {
@@ -916,6 +925,85 @@ func isVolumeRoot(candidate string) (bool, error) {
 	return abs == filepath.VolumeName(abs)+string(os.PathSeparator), nil
 }
 
+// GlobPatternForPath returns a glob pattern that matches path literally.
+func GlobPatternForPath(path string) string {
+	result := path
+	if os.PathSeparator != '\\' {
+		result = strings.ReplaceAll(result, "\\", "\\\\")
+	}
+	result = strings.ReplaceAll(result, "[", "[[]")
+	result = strings.ReplaceAll(result, "?", "\\?")
+	result = strings.ReplaceAll(result, "*", "\\*")
+	return result
+}
+
+// escapeLiteralGlobPrefix escapes existing literal directory components in a
+// glob prefix, stopping at the first component that is only a glob pattern.
+// Components that are themselves globs which match their own name are left
+// unescaped, so that they keep matching the other directories they match.
+// Once such a component is found, the rest of the pattern is left unchanged,
+// because the directory it expands to is not known here.
+func escapeLiteralGlobPrefix(root, glob string) string {
+	components := strings.Split(glob, string(os.PathSeparator))
+	escaped := make([]string, 0, len(components))
+	currentDirectory := root
+	for i, component := range components {
+		if i == len(components)-1 || component == "**" {
+			return filepath.Join(append(escaped, components[i:]...)...)
+		}
+		nextDirectory := filepath.Join(currentDirectory, component)
+		if strings.ContainsAny(component, "*?[") {
+			info, err := os.Stat(nextDirectory)
+			if err != nil || !info.IsDir() {
+				return filepath.Join(append(escaped, components[i:]...)...)
+			}
+			// Escaping the component would stop it from matching the other
+			// directories that it matches, so only escape it if it doesn't
+			// already match its own name.
+			if matched, err := filepath.Match(component, component); err == nil && matched {
+				return filepath.Join(append(escaped, components[i:]...)...)
+			}
+			escaped = append(escaped, GlobPatternForPath(component))
+		} else {
+			escaped = append(escaped, component)
+		}
+		currentDirectory = nextDirectory
+	}
+	return filepath.Join(escaped...)
+}
+
+// relativeGlobPattern returns a glob pattern relative to root. Literal
+// directory prefixes are escaped while the remainder is still treated as a glob.
+func relativeGlobPattern(root, directory, glob, globRoot string) (string, error) {
+	relativeGlob, err := convertToRelSubdirectory(root, glob)
+	if err != nil {
+		return "", err
+	}
+	relativeDirectory, err := convertToRelSubdirectory(root, directory)
+	if err != nil {
+		return "", err
+	}
+	if relativeDirectory == "." {
+		return escapeLiteralGlobPrefix(globRoot, relativeGlob), nil
+	}
+	relativeGlobFromDirectory, err := filepath.Rel(relativeDirectory, relativeGlob)
+	if err != nil {
+		return "", fmt.Errorf("computing path of %q relative to %q: %w", relativeGlob, relativeDirectory, err)
+	}
+	if relativeGlobFromDirectory == ".." || strings.HasPrefix(relativeGlobFromDirectory, ".."+string(os.PathSeparator)) {
+		return escapeLiteralGlobPrefix(globRoot, relativeGlob), nil
+	}
+	return filepath.Join(GlobPatternForPath(relativeDirectory), escapeLiteralGlobPrefix(filepath.Join(globRoot, relativeDirectory), relativeGlobFromDirectory)), nil
+}
+
+// absoluteGlobPattern returns a glob pattern for glob, which is relative to
+// directory, by escaping existing literal directory components so that glob
+// characters in their names are not interpreted as wildcards.  The remainder
+// is still treated as a glob.  directory must be an absolute path.
+func absoluteGlobPattern(directory, glob string) string {
+	return filepath.Join(GlobPatternForPath(directory), escapeLiteralGlobPrefix(directory, cleanerReldirectory(glob)))
+}
+
 func looksLikeAbs(candidate string) bool {
 	return candidate[0] == os.PathSeparator && (len(candidate) == 1 || candidate[1] != os.PathSeparator)
 }
@@ -966,14 +1054,14 @@ func copierWithoutSubprocess(ctx context.Context, bulkReader io.Reader, bulkWrit
 	absoluteGlobs := make([]string, 0, len(req.Globs))
 	for _, glob := range req.preservedGlobs {
 		if filepath.IsAbs(glob) {
-			relativeGlob, err := convertToRelSubdirectory(req.preservedRoot, glob)
+			relativeGlob, err := relativeGlobPattern(req.preservedRoot, req.Directory, glob, req.Root)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "error rewriting %q to be relative to %q: %v", glob, req.preservedRoot, err)
 				os.Exit(1)
 			}
-			absoluteGlobs = append(absoluteGlobs, filepath.Join(req.Root, string(os.PathSeparator)+relativeGlob))
+			absoluteGlobs = append(absoluteGlobs, filepath.Join(GlobPatternForPath(req.Root), relativeGlob))
 		} else {
-			absoluteGlobs = append(absoluteGlobs, filepath.Join(req.Directory, cleanerReldirectory(glob)))
+			absoluteGlobs = append(absoluteGlobs, absoluteGlobPattern(req.Directory, glob))
 		}
 	}
 	req.Globs = absoluteGlobs
@@ -1231,14 +1319,14 @@ func copierMain() {
 			absoluteGlobs := make([]string, 0, len(req.Globs))
 			for i, glob := range req.preservedGlobs {
 				if filepath.IsAbs(glob) {
-					relativeGlob, err := convertToRelSubdirectory(req.preservedRoot, glob)
+					relativeGlob, err := relativeGlobPattern(req.preservedRoot, absoluteDirectory, glob, string(os.PathSeparator))
 					if err != nil {
 						fmt.Fprintf(os.Stderr, "error rewriting %q to be relative to %q: %v", glob, req.preservedRoot, err)
 						os.Exit(1)
 					}
 					absoluteGlobs = append(absoluteGlobs, filepath.Clean(string(os.PathSeparator)+relativeGlob))
 				} else {
-					absoluteGlobs = append(absoluteGlobs, filepath.Join(req.Directory, cleanerReldirectory(req.Globs[i])))
+					absoluteGlobs = append(absoluteGlobs, absoluteGlobPattern(req.Directory, req.Globs[i]))
 				}
 			}
 			req.Globs = absoluteGlobs
@@ -1255,7 +1343,7 @@ func copierMain() {
 				if filepath.IsAbs(glob) {
 					absoluteGlobs = append(absoluteGlobs, req.Globs[i])
 				} else {
-					absoluteGlobs = append(absoluteGlobs, filepath.Join(req.Directory, cleanerReldirectory(req.Globs[i])))
+					absoluteGlobs = append(absoluteGlobs, absoluteGlobPattern(req.Directory, req.Globs[i]))
 				}
 			}
 			req.Globs = absoluteGlobs
