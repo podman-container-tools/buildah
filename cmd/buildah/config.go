@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -97,7 +98,7 @@ func configInit() {
 	flags.StringVar(&opts.os, "os", "", "set `operating system` of the target image")
 	flags.StringArrayVar(&opts.osfeature, "os-feature", []string{}, "set required OS `feature` for the target image")
 	flags.StringVar(&opts.osversion, "os-version", "", "set required OS `version` for the target image")
-	flags.StringSliceVarP(&opts.ports, "port", "p", []string{}, "add `port` to expose when running containers based on image (default [])")
+	flags.StringArrayVarP(&opts.ports, "port", "p", []string{}, "add `port` to expose when running containers based on image (default [])")
 	flags.StringVar(&opts.shell, "shell", "", "add `shell` to run in containers")
 	flags.StringVar(&opts.stopSignal, "stop-signal", "", "set `stop signal` for containers based on image")
 	flags.StringVarP(&opts.user, "user", "u", "", "set default `user` to run inside containers based on image")
@@ -108,6 +109,59 @@ func configInit() {
 	flags.StringSliceVar(&opts.unsetAnnotations, "unsetannotation", nil, "remove image configuration annotation")
 
 	rootCmd.AddCommand(configCommand)
+}
+
+// parsePortSpec parses spec, "port[-endPort][/protocol]", into the
+// "port/protocol" keys it exposes: one key per port in the range, with the
+// protocol in lower case and tcp when it is empty ("80" or "80/"). Ports go
+// from 0 to 65535, endPort is not below port, and protocol is tcp, udp or sctp
+// in any case.
+func parsePortSpec(spec string) ([]string, error) {
+	portRange, proto, _ := strings.Cut(spec, "/")
+	start, end, isRange := strings.Cut(portRange, "-")
+	// Base 10, 16 bits: a decimal number from 0 to 65535, with no sign.
+	startPort, err := strconv.ParseUint(start, 10, 16)
+	if err != nil {
+		return nil, errors.New("invalid port")
+	}
+	endPort := startPort
+	if isRange {
+		endPort, err = strconv.ParseUint(end, 10, 16)
+		if err != nil || endPort < startPort {
+			return nil, errors.New("invalid port range")
+		}
+	}
+	protocol := strings.ToLower(proto)
+	if protocol == "" {
+		protocol = "tcp"
+	}
+	switch protocol {
+	case "tcp", "udp", "sctp":
+	default:
+		return nil, fmt.Errorf("unsupported protocol %q", proto)
+	}
+	ports := make([]string, 0, endPort-startPort+1)
+	for port := startPort; port <= endPort; port++ {
+		ports = append(ports, fmt.Sprintf("%d/%s", port, protocol))
+	}
+	return ports, nil
+}
+
+// normalizePorts rewrites the exposed ports of builder as the "port/protocol"
+// keys that parsePortSpec returns, so that each port has exactly one key. Older
+// versions and ONBUILD EXPOSE store ports as typed ("80" rather than "80/tcp").
+// A port that parsePortSpec rejects stays as it is.
+func normalizePorts(builder *buildah.Builder) {
+	for _, stored := range builder.Ports() {
+		ports, err := parsePortSpec(stored)
+		if err != nil {
+			continue
+		}
+		builder.UnsetPort(stored)
+		for _, port := range ports {
+			builder.SetPort(port)
+		}
+	}
 }
 
 func updateCmd(builder *buildah.Builder, cmd string) error {
@@ -220,14 +274,33 @@ func updateConfig(builder *buildah.Builder, c *cobra.Command, iopts configResult
 		conditionallyAddHistory(builder, c, "/bin/sh -c #(nop) STOPSIGNAL %s", iopts.stopSignal)
 	}
 	if c.Flag("port").Changed {
+		normalizePorts(builder)
 		for _, portSpec := range iopts.ports {
 			switch {
-			case string(portSpec[0]) == "-":
+			case portSpec == "-":
 				builder.ClearPorts()
 			case strings.HasSuffix(portSpec, "-"):
-				builder.UnsetPort(strings.TrimSuffix(portSpec, "-"))
+				portSpec = strings.TrimSuffix(portSpec, "-")
+				ports, err := parsePortSpec(portSpec)
+				if err != nil {
+					// normalizePorts leaves an invalid port as it was
+					// typed, so that is the key to remove.
+					if !slices.Contains(builder.Ports(), portSpec) {
+						return fmt.Errorf("parsing --port %q: %w", portSpec+"-", err)
+					}
+					ports = []string{portSpec}
+				}
+				for _, port := range ports {
+					builder.UnsetPort(port)
+				}
 			default:
-				builder.SetPort(portSpec)
+				ports, err := parsePortSpec(portSpec)
+				if err != nil {
+					return fmt.Errorf("parsing --port %q: %w", portSpec, err)
+				}
+				for _, port := range ports {
+					builder.SetPort(port)
+				}
 			}
 		}
 		conditionallyAddHistory(builder, c, "/bin/sh -c #(nop) EXPOSE %s", strings.Join(iopts.ports, " "))

@@ -210,10 +210,16 @@ This option is typically only meaningful when the image's OS is Windows, and is
 typically set in Windows base images, so using this option is usually
 unnecessary.
 
-**--port**, **-p** *port/protocol*
+**--port**, **-p** *port[-endPort][/protocol]*
 
 Add a *port* to expose when running containers based on any images which
 will be built using the specified container. Can be used multiple times.
+Comma-separated values such as `80,443` are rejected; repeat the option instead.
+Using this option also rewrites the ports that are already set, including those
+from the base image, in the *port/protocol* form: `80` becomes `80/tcp`, and a
+range becomes one entry per port.
+Ports go from 0 to 65535, and a range such as `8000-8002` exposes each port in it.
+The *protocol* is tcp, udp or sctp.
 To specify whether the port listens on TCP or UDP, use "port/protocol".
 The default is TCP if the protocol is not specified. To expose the port on both TCP and UDP,
 specify the port option multiple times. If *port* has a trailing `-` and is already set,
