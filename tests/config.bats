@@ -60,6 +60,9 @@ load helpers
 
   run_buildah 125 config --port 80/foo $cid
   expect_output --substring 'parsing --port "80/foo": unsupported protocol "foo"'
+
+  run_buildah 125 config --port= $cid
+  expect_output --substring 'parsing --port "": invalid port'
 }
 
 function check_matrix() {
@@ -513,6 +516,22 @@ EOF
   check_matrix 'Config.Volumes'      "map[]"
 }
 
+# check_ports checks that the container exposes exactly the given ports, in
+# sorted order.
+function check_ports() {
+  local which=$1
+  local cid=$2
+  shift 2
+
+  run_buildah inspect --format "{{range \$port, \$_ := .$which.Config.ExposedPorts}}{{println \$port}}{{end}}" $cid
+  expect_line_count $#
+  local no=0
+  local port
+  for port in "$@"; do
+    assert "${lines[no++]}" = "$port"
+  done
+}
+
 @test "config --port rewrites ports stored as typed" {
   # ONBUILD EXPOSE stores its ports as typed, as "config --port" used to.
   run_buildah from --quiet --pull=false $WITH_POLICY_JSON scratch
@@ -521,18 +540,14 @@ EOF
   run_buildah commit --format docker $WITH_POLICY_JSON $cid onbuild-ports
   run_buildah from --quiet --pull=false $WITH_POLICY_JSON onbuild-ports
   cid=$output
-  run_buildah inspect --format '{{.OCIv1.Config.ExposedPorts}}' $cid
-  expect_output "map[80:{} 8000-8002:{}]"
+  check_ports OCIv1 $cid 80 8000-8002
 
   run_buildah config --port 80/tcp- --port 8001- $cid
-  run_buildah inspect --format '{{.OCIv1.Config.ExposedPorts}}' $cid
-  expect_output "map[8000/tcp:{} 8002/tcp:{}]"
-  run_buildah inspect --format '{{.Docker.Config.ExposedPorts}}' $cid
-  expect_output "map[8000/tcp:{} 8002/tcp:{}]"
+  check_ports OCIv1 $cid 8000/tcp 8002/tcp
+  check_ports Docker $cid 8000/tcp 8002/tcp
 
   run_buildah from --quiet --pull=false $WITH_POLICY_JSON onbuild-ports
   cid=$output
   run_buildah config --port 80 $cid
-  run_buildah inspect --format '{{.OCIv1.Config.ExposedPorts}}' $cid
-  expect_output "map[80/tcp:{} 8000/tcp:{} 8001/tcp:{} 8002/tcp:{}]"
+  check_ports OCIv1 $cid 80/tcp 8000/tcp 8001/tcp 8002/tcp
 }

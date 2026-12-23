@@ -135,7 +135,9 @@ func parsePortSpec(spec string) ([]string, error) {
 	if protocol == "" {
 		protocol = "tcp"
 	}
-	if !slices.Contains([]string{"tcp", "udp", "sctp"}, protocol) {
+	switch protocol {
+	case "tcp", "udp", "sctp":
+	default:
 		return nil, fmt.Errorf("unsupported protocol %q", proto)
 	}
 	ports := make([]string, 0, endPort-startPort+1)
