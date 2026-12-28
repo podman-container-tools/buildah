@@ -1347,8 +1347,8 @@ func Secrets(secrets []string) (map[string]define.Secret, error) {
 // SSH parses the --ssh flag
 func SSH(sshSources []string) (map[string]*sshagent.Source, error) {
 	parsed := make(map[string]*sshagent.Source)
-	var paths []string
 	for _, v := range sshSources {
+		var paths []string
 		parts := strings.SplitN(v, "=", 2)
 		if len(parts) > 1 {
 			paths = strings.Split(parts[1], ",")

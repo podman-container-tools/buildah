@@ -2,6 +2,7 @@ package parse //nolint:revive,nolintlint
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -470,4 +471,22 @@ func TestSecrets(t *testing.T) {
 			assert.Equal(t, tc.expected, result[tc.expected.ID])
 		})
 	}
+}
+
+func TestSSH(t *testing.T) {
+	tmpDir := t.TempDir()
+	customSock := filepath.Join(tmpDir, "custom.sock")
+	defaultSock := filepath.Join(tmpDir, "default.sock")
+
+	listener, err := net.Listen("unix", customSock)
+	require.NoError(t, err)
+	defer listener.Close()
+
+	t.Setenv("SSH_AUTH_SOCK", defaultSock)
+
+	// an entry without a path uses SSH_AUTH_SOCK, even after an entry with one
+	sources, err := SSH([]string{"custom=" + customSock, "default"})
+	require.NoError(t, err)
+	assert.Equal(t, customSock, sources["custom"].Socket)
+	assert.Equal(t, defaultSock, sources["default"].Socket)
 }
