@@ -936,9 +936,8 @@ func manifestAnnotateCmd(c *cobra.Command, args []string, opts manifestAnnotateO
 			logrus.Errorf("Error while trying to read artifact subject: %v", err)
 			return err
 		}
-		defer src.Close()
-
 		manifestBytes, manifestType, err := image.UnparsedInstance(src, nil).Manifest(ctx)
+		_ = src.Close()
 		if err != nil {
 			logrus.Errorf("Error while trying to read artifact subject manifest: %v", err)
 			return err
@@ -1077,9 +1076,8 @@ func manifestInspect(ctx context.Context, store storage.Store, systemContext *ty
 			appendErr(fmt.Errorf("reading image %q: %w", transports.ImageName(ref), err))
 			continue
 		}
-		defer src.Close()
-
 		manifestBytes, manifestType, err := image.UnparsedInstance(src, nil).Manifest(ctx)
+		_ = src.Close()
 		if err != nil {
 			appendErr(fmt.Errorf("loading manifest %q: %w", transports.ImageName(ref), err))
 			continue
